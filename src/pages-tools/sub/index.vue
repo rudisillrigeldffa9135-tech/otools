@@ -893,30 +893,33 @@ function exportJsonBackup() {
       v-if="!wide"
       v-model="showMobileDrawer"
       position="bottom"
-      custom-style="max-height: 88vh; border-radius: 18px 18px 0 0; overflow: hidden;"
+      :z-index="1000"
+      custom-style="border-radius: 18px 18px 0 0; overflow: hidden;"
     >
-      <view v-if="selectedSub" class="max-h-88vh flex flex-col bg-bg pb-safe">
-        <view class="flex items-center justify-between border-b border-line bg-card px-4 py-2.5">
+      <view v-if="selectedSub" class="ot-sub-drawer bg-bg">
+        <view class="flex shrink-0 items-center justify-between border-b border-line bg-card px-4 py-2.5">
           <text class="text-14px text-main font-600">项目详情与历年价格曲线</text>
           <view class="i-carbon-close cursor-pointer p-1 text-18px text-muted" @click="showMobileDrawer = false" />
         </view>
-        <scroll-view scroll-y class="min-h-0 flex-1 p-3">
-          <sub-detail
-            :sub="selectedSub"
-            :records="selectedRecords"
-            :usd-rates="usdRates"
-            @edit-sub="openEditSub"
-            @delete-sub="handleDeleteSub"
-            @toggle-status="handleToggleStatus"
-            @toggle-pin="handleTogglePin"
-            @open-renew="s => openRenewModal(s)"
-            @open-backfill="openBackfillModal"
-            @open-edit-record="openEditRecordModal"
-            @delete-record="handleDeleteRecord"
-            @confirm-rebate="handleConfirmRebate"
-            @update-perk-count="handleUpdatePerkCount"
-            @open-quote-sandbox="openSandbox"
-          />
+        <scroll-view scroll-y class="ot-sub-drawer__scroll">
+          <view class="box-border p-3 pb-safe">
+            <sub-detail
+              :sub="selectedSub"
+              :records="selectedRecords"
+              :usd-rates="usdRates"
+              @edit-sub="openEditSub"
+              @delete-sub="handleDeleteSub"
+              @toggle-status="handleToggleStatus"
+              @toggle-pin="handleTogglePin"
+              @open-renew="s => openRenewModal(s)"
+              @open-backfill="openBackfillModal"
+              @open-edit-record="openEditRecordModal"
+              @delete-record="handleDeleteRecord"
+              @confirm-rebate="handleConfirmRebate"
+              @update-perk-count="handleUpdatePerkCount"
+              @open-quote-sandbox="openSandbox"
+            />
+          </view>
         </scroll-view>
       </view>
     </wd-popup>
@@ -1057,5 +1060,19 @@ function exportJsonBackup() {
   border-radius: 11px;
   font-size: 20px;
   color: #fff;
+}
+
+.ot-sub-drawer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 88vh;
+  box-sizing: border-box;
+}
+
+.ot-sub-drawer__scroll {
+  width: 100%;
+  max-height: calc(88vh - 48px);
+  box-sizing: border-box;
 }
 </style>
