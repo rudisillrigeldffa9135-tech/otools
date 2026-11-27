@@ -51,12 +51,27 @@ export interface ITodayAnniversary {
   pinned: boolean
 }
 
+export interface ITodaySubscription {
+  id: number
+  title: string
+  emoji: string
+  color: string
+  preset: string
+  daysLeft: number
+  dueLabel: string
+  nextDueDate: string
+  netText: string
+  needsConfirm: boolean
+  isPromoSpike: boolean
+}
+
 export interface IToday {
   today: string
   todos: ITodayTodo[]
   /** 今天与逾期的待办总数 */
   todoCount: number
   anniversaries: ITodayAnniversary[]
+  subscriptions?: ITodaySubscription[]
   unread: number
 }
 

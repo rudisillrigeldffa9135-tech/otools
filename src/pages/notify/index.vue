@@ -17,6 +17,8 @@ const ICONS: Record<string, string> = {
   todo: 'i-carbon-task',
   anniversary: 'i-carbon-favorite',
   milestone: 'i-carbon-trophy',
+  subscription: 'i-carbon-renew',
+  rebate: 'i-carbon-money',
   test: 'i-carbon-notification',
 }
 
@@ -163,6 +165,12 @@ onShow(load)
   &.is-milestone {
     color: #ec4899;
     background: rgba(236, 72, 153, 0.1);
+  }
+
+  &.is-subscription,
+  &.is-rebate {
+    color: #10b981;
+    background: rgba(16, 185, 129, 0.12);
   }
 }
 

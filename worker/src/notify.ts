@@ -1,14 +1,17 @@
 import type { AnnivRow } from './anniversary'
 import type { Env } from './lib'
+import type { SubRecordRow, SubRow } from './subscription'
 import type { PushTarget, VapidKeys } from './webpush'
 import { nextOccurrence, summarize } from '../../src/pages-tools/anniversary/calc'
 import { weekday } from '../../src/pages-tools/datecalc/date'
+import { formatCents, summarizeDue } from '../../src/pages-tools/sub/calc'
 import { todayIn } from '../../src/pages-tools/todo/repeat'
 import { dueLabel } from '../../src/pages-tools/todo/views'
 import { computeNextRemind, decryptAnniv, ruleOf } from './anniversary'
 import { requireUser } from './auth'
 import { decryptJson, encryptJson } from './crypto'
 import { ApiError, now, readJson } from './lib'
+import { computeRowNextRemind, decryptSub, decryptSubRecord, parseRowRemindDays } from './subscription'
 import { isPushServiceUrl, sendPush } from './webpush'
 
 /**
@@ -145,6 +148,70 @@ export async function dispatchReminders(env: Env, nowSec = now()) {
     await notify(env, a.user_id, plan.kind === 'milestone' ? 'milestone' : 'anniversary', a.id, content)
     sent++
   }
+
+  // 订阅与续费（到期、提前比价询价窗口、免费试用转正、首期特惠恢复原价防背刺）
+  const { results: subs } = await env.DB.prepare(
+    `SELECT * FROM subscriptions WHERE next_remind_at > 0 AND next_remind_at <= ? AND status IN ('active', 'trial') LIMIT 100`,
+  ).bind(nowSec).all<SubRow>()
+  for (const s of subs) {
+    const plan = computeRowNextRemind(s, (s.next_remind_at - 1) * 1000)
+    const next = computeRowNextRemind(s, nowSec * 1000 + 1000)
+    await env.DB.prepare('UPDATE subscriptions SET next_remind_at = ? WHERE id = ?').bind(next?.at ?? 0, s.id).run()
+    if (!plan || s.next_remind_at < nowSec - STALE)
+      continue
+
+    const secret = await decryptSub(env, s)
+    const name = `${secret.emoji ? `${secret.emoji} ` : ''}${secret.title}`
+    const netStr = formatCents(secret.expectedNetCents, s.currency)
+    let title: string
+    let body: string
+
+    if (s.status === 'trial') {
+      title = plan.daysBefore === 0 ? `⚠️「${name}」免费试用今天截止` : `⚠️「${name}」试用还有 ${plan.daysBefore} 天结束`
+      body = `不取消将扣费 ${netStr}${secret.cancelUrl ? ' · 点此查看退订指引' : ''}`
+    }
+    else if (secret.isPromo && secret.regularPriceCents && secret.regularPriceCents > secret.expectedNetCents) {
+      title = plan.daysBefore === 0 ? `⚠️「${name}」特惠今天到期` : `⚠️「${name}」特惠还有 ${plan.daysBefore} 天到期`
+      body = `下期预计从 ${netStr} 涨至 ${formatCents(secret.regularPriceCents, s.currency)}，请留意迁移或关闭续费`
+    }
+    else if (plan.daysBefore >= 20 && (s.preset === 'car_ins' || s.pricing_mode === 'variable')) {
+      title = `「${name}」进入续保比价期（${plan.daysBefore} 天后到期）`
+      body = `上期净支出 ${netStr}${secret.vendor ? `（${secret.vendor}）` : ''}，建议近期对比报价`
+    }
+    else {
+      const actionText = s.renew_mode === 'auto' ? '自动续费' : '到期续费'
+      title = plan.daysBefore === 0 ? `「${name}」今天${actionText}` : `「${name}」还有 ${plan.daysBefore} 天${actionText}`
+      body = `${plan.dueDate} ${WEEK[weekday(plan.dueDate)]} · ${netStr}${secret.vendor ? ` · ${secret.vendor}` : ''}`
+    }
+
+    await notify(env, s.user_id, 'subscription', s.id, { title, body, path: '/pages-tools/sub/index' })
+    sent++
+  }
+
+  // 返现待到账追讨提醒
+  const { results: rebateRecs } = await env.DB.prepare(
+    'SELECT * FROM subscription_records WHERE rebate_pending = 1 AND rebate_remind_at > 0 AND rebate_remind_at <= ? LIMIT 100',
+  ).bind(nowSec).all<SubRecordRow>()
+  for (const r of rebateRecs) {
+    await env.DB.prepare('UPDATE subscription_records SET rebate_remind_at = 0 WHERE id = ?').bind(r.id).run()
+    if (r.rebate_remind_at < nowSec - STALE)
+      continue
+    const subRow = await env.DB.prepare('SELECT * FROM subscriptions WHERE id = ?').bind(r.subscription_id).first<SubRow>()
+    if (!subRow)
+      continue
+    const [subSecret, recSecret] = await Promise.all([
+      decryptSub(env, subRow),
+      decryptSubRecord(env, r),
+    ])
+    const name = `${subSecret.emoji ? `${subSecret.emoji} ` : ''}${subSecret.title}`
+    await notify(env, r.user_id, 'rebate', subRow.id, {
+      title: `💰「${name}」还有 ${formatCents(recSecret.rebateCents, r.currency)} 返现待确认到账`,
+      body: `${r.paid_date} 付款${recSecret.vendor ? `（${recSecret.vendor}）` : ''}，请核实返点是否已到账`,
+      path: '/pages-tools/sub/index',
+    })
+    sent++
+  }
+
   return sent
 }
 
@@ -287,8 +354,49 @@ export async function today(req: Request, env: Env) {
     const nth = s.nth && s.nth > 0 ? (a.category === 'birthday' ? `${s.nth} 岁生日` : `${s.nth} 周年`) : ''
     return { id: a.id, title: secret.title, emoji: secret.emoji, color: a.color, kind: s.kind, days: s.days, nextDate: s.nextDate, nth, pinned: !!a.pinned }
   }))
+
+  // 订阅与续费：已逾期未确认的、14天内即将扣费的、车险30天内进入询价期的
+  const { results: subRows } = await env.DB.prepare(
+    `SELECT * FROM subscriptions WHERE user_id = ? AND status IN ('active', 'trial')`,
+  ).bind(user.id).all<SubRow>()
+  const upcomingSubs = subRows
+    .map((row) => {
+      const due = summarizeDue({
+        status: row.status,
+        pricingMode: row.pricing_mode,
+        renewMode: row.renew_mode,
+        preset: row.preset,
+        nextDueDate: row.next_due_date,
+        remindDays: parseRowRemindDays(row),
+      }, day)
+      const horizon = row.preset === 'car_ins' ? 30 : 14
+      return { row, due, show: due.daysLeft <= horizon }
+    })
+    .filter(x => x.show)
+    .sort((a, b) => Number(b.row.pinned) - Number(a.row.pinned) || a.due.daysLeft - b.due.daysLeft)
+    .slice(0, 5)
+  const subscriptions = await Promise.all(upcomingSubs.map(async ({ row, due }) => {
+    const secret = await decryptSub(env, row)
+    const showCents = secret.isPromo && secret.regularPriceCents && secret.regularPriceCents > secret.expectedNetCents
+      ? secret.regularPriceCents
+      : secret.expectedNetCents
+    return {
+      id: row.id,
+      title: secret.title,
+      emoji: secret.emoji,
+      color: row.color,
+      preset: row.preset,
+      daysLeft: due.daysLeft,
+      dueLabel: due.label,
+      nextDueDate: row.next_due_date,
+      netText: formatCents(showCents, row.currency),
+      needsConfirm: due.needsConfirm,
+      isPromoSpike: !!(secret.isPromo && secret.regularPriceCents && secret.regularPriceCents > secret.expectedNetCents),
+    }
+  }))
+
   const unread = await env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at = 0').bind(user.id).first<{ n: number }>()
-  return { today: day, todos, todoCount: todoRows.length, anniversaries, unread: unread?.n ?? 0 }
+  return { today: day, todos, todoCount: todoRows.length, anniversaries, subscriptions, unread: unread?.n ?? 0 }
 }
 
 /** 删除用户时 */

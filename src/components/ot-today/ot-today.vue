@@ -78,7 +78,7 @@ defineExpose({ refresh })
       <view class="i-carbon-chevron-right" />
     </ot-link>
 
-    <view class="ot-today__grid">
+    <view class="ot-today__grid" :class="{ 'has-subs': !!data.subscriptions?.length }">
       <!-- 今日待办 -->
       <view class="ot-today__card">
         <ot-link to="/pages-tools/todo/index" class="ot-today__head">
@@ -128,6 +128,34 @@ defineExpose({ refresh })
           </text>
         </ot-link>
       </view>
+
+      <!-- 近期续费 / 车险询价 -->
+      <view v-if="data.subscriptions?.length" class="ot-today__card">
+        <ot-link to="/pages-tools/sub/index" class="ot-today__head">
+          <view class="i-carbon-renew text-17px text-[#10b981]" />
+          <text class="flex-1 font-600">近期续费</text>
+          <text class="text-12px text-muted">{{ data.subscriptions.length }} 项</text>
+          <view class="i-carbon-chevron-right text-muted" />
+        </ot-link>
+        <ot-link v-for="s in data.subscriptions.slice(0, 4)" :key="s.id" to="/pages-tools/sub/index" class="ot-today__ann">
+          <view class="ot-today__emoji" :style="{ background: GRADIENTS[s.color] ?? GRADIENTS[''] }">
+            {{ s.emoji || '💳' }}
+          </view>
+          <view class="min-w-0 flex-1">
+            <view class="flex items-center gap-1">
+              <text class="truncate">{{ s.title }}</text>
+              <text v-if="s.isPromoSpike" class="shrink-0 rounded bg-red-500/12 px-1 text-10px text-red-500 font-600">涨价预警</text>
+            </view>
+            <text class="ot-mono block truncate text-11px text-muted">{{ s.netText }} · {{ s.nextDueDate }}</text>
+          </view>
+          <text
+            class="shrink-0 text-12px font-600"
+            :class="s.daysLeft <= 0 ? 'text-red-500' : s.daysLeft <= 7 ? 'text-amber-500' : 'text-[var(--wot-color-theme)]'"
+          >
+            {{ s.daysLeft < 0 ? `逾期${Math.abs(s.daysLeft)}天` : s.daysLeft === 0 ? '今天' : `${s.daysLeft}天后` }}
+          </text>
+        </ot-link>
+      </view>
     </view>
   </view>
 </template>
@@ -159,6 +187,12 @@ defineExpose({ refresh })
 
   @media (min-width: 768px) {
     grid-template-columns: 1fr 1fr;
+  }
+
+  &.has-subs {
+    @media (min-width: 960px) {
+      grid-template-columns: 1fr 1fr 1fr;
+    }
   }
 }
 

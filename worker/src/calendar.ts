@@ -1,17 +1,21 @@
 import type { AnnivRow, AnnivSecret } from './anniversary'
 import type { Env } from './lib'
+import type { SubRow } from './subscription'
 import { milestones, originDate, upcomingOccurrences } from '../../src/pages-tools/anniversary/calc'
 import { addDays } from '../../src/pages-tools/datecalc/date'
+import { advanceCycle, formatCents } from '../../src/pages-tools/sub/calc'
 import { todayIn } from '../../src/pages-tools/todo/repeat'
 import { decryptAnniv, ruleOf } from './anniversary'
 import { requireUser } from './auth'
 import { decryptJson, encryptJson, sha256Hex } from './crypto'
 import { ApiError } from './lib'
+import { decryptSub, parseRowRemindDays } from './subscription'
 
 /**
  * 日历订阅（iCalendar / .ics）：每个用户一个带随机令牌的订阅链接，加到手机 / 电脑自带的日历后，由系统日历按时提醒。
  * - 待办：未完成且有日期的（含共享清单），有时间的为 30 分钟的事件，没有时间的为全天事件；设置了提醒的附带 VALARM
  * - 纪念日：展开成未来 3 次的具体日期（农历日期无法用 RRULE 表示），里程碑展开未来 2 年内的
+ * - 订阅与续费：展开未来 3 期的续费 / 车险终保事件及提前询价闹钟
  * - 令牌只存 SHA-256 与加密副本；重新生成后旧链接立即失效
  */
 
@@ -70,7 +74,7 @@ export function buildCalendar(name: string, events: IcsEvent[], nowSec: number) 
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//OTools//Todo & Anniversary//ZH',
+    'PRODID:-//OTools//Todo & Anniversary & Subscriptions//ZH',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     `X-WR-CALNAME:${icsEscape(name)}`,
@@ -175,6 +179,36 @@ export async function userEvents(env: Env, userId: number, nowSec: number) {
       }
     }
   }
+
+  const { results: subs } = await env.DB.prepare(
+    `SELECT * FROM subscriptions WHERE user_id = ? AND status IN ('active', 'trial') LIMIT 200`,
+  ).bind(userId).all<SubRow>()
+  for (const s of subs) {
+    const secret = await decryptSub(env, s)
+    const days = parseRowRemindDays(s)
+    const [hh, mm] = (s.remind_time || '09:00').split(':').map(Number)
+    const remindMinutes = hh * 60 + mm
+    const prefix = secret.emoji ? `${secret.emoji} ` : '💳 '
+    const priceCents = secret.isPromo && secret.regularPriceCents && secret.regularPriceCents > secret.expectedNetCents
+      ? secret.regularPriceCents
+      : secret.expectedNetCents
+    const priceLabel = formatCents(priceCents, s.currency)
+    const actionLabel = s.status === 'trial' ? '试用截止' : (s.preset === 'car_ins' ? '车险续保' : '续费')
+
+    const count = s.status === 'trial' ? 1 : 3
+    let occDate = s.next_due_date
+    for (let i = 0; i < count; i++) {
+      events.push({
+        uid: `sub-${s.id}-${occDate}@otools`,
+        title: `${prefix}${secret.title} · ${actionLabel} ${priceLabel}`,
+        description: [secret.vendor, secret.note].filter(Boolean).join(' · ') || undefined,
+        date: occDate,
+        alarms: days.map(dd => remindMinutes - dd * 1440),
+      })
+      occDate = advanceCycle(occDate, s.cycle_unit, s.cycle_count, s.anchor_day)
+    }
+  }
+
   return events
 }
 
@@ -224,7 +258,7 @@ export async function serveCalendar(_req: Request, env: Env, params: Record<stri
   if (!user || user.disabled)
     return new Response('订阅链接无效或已重新生成', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   const nowSec = Math.floor(Date.now() / 1000)
-  const body = buildCalendar('OTools 待办与纪念日', await userEvents(env, user.id, nowSec), nowSec)
+  const body = buildCalendar('OTools 待办、纪念日与续费', await userEvents(env, user.id, nowSec), nowSec)
   return new Response(body, {
     headers: {
       'Content-Type': 'text/calendar; charset=utf-8',

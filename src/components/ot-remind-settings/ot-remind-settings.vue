@@ -156,7 +156,7 @@ defineExpose({ refresh })
           开启
         </wd-button>
       </view>
-      <text class="ot-rs__desc">把待办和纪念日（含农历日期与提醒）订阅到手机或电脑自带的日历，由系统日历按时提醒，不打开网站也能收到。日历一般每隔几小时刷新一次。</text>
+      <text class="ot-rs__desc">把待办、纪念日和订阅续费（含农历日期与提前询价闹钟）订阅到手机或电脑自带的日历，由系统日历按时提醒，不打开网站也能收到。日历一般每隔几小时刷新一次。</text>
       <template v-if="calUrl">
         <view class="ot-rs__url ot-mono" @click="copyText(calUrl)">
           {{ calUrl }}

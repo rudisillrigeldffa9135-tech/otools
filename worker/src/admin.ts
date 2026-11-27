@@ -7,6 +7,7 @@ import { deleteUserTodos } from './todo'
 import { deleteUserWebshell } from './webshell'
 import { deleteUserAnniversaries } from './anniversary'
 import { deleteUserNotifications } from './notify'
+import { deleteUserSubscriptions } from './subscription'
 
 interface UserRow {
   id: number
@@ -126,6 +127,7 @@ export async function deleteUser(req: Request, env: Env, params: Record<string, 
   await deleteUserTodos(env, id)
   await deleteUserAnniversaries(env, id)
   await deleteUserNotifications(env, id)
+  await deleteUserSubscriptions(env, id)
   await deleteUserWebshell(env, id)
   const results = await env.DB.batch([
     env.DB.prepare('DELETE FROM vault_items WHERE user_id = ?').bind(id),

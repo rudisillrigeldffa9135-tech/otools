@@ -21,6 +21,7 @@ import * as notify from './notify'
 import * as paste from './paste'
 import * as rates from './rates'
 import * as shortlink from './shortlink'
+import * as subscription from './subscription'
 import * as todo from './todo'
 import * as vault from './vault'
 import * as webshell from './webshell'
@@ -161,6 +162,16 @@ route('POST', '/api/whereis/assets', whereis.createAsset)
 route('PUT', '/api/whereis/assets/:id', whereis.updateAsset)
 route('DELETE', '/api/whereis/assets/:id', whereis.deleteAsset)
 
+// 订阅与续费
+route('GET', '/api/subscriptions', subscription.listSubscriptions)
+route('POST', '/api/subscriptions', subscription.createSubscription)
+route('PUT', '/api/subscriptions/:id', subscription.updateSubscription)
+route('DELETE', '/api/subscriptions/:id', subscription.deleteSubscription)
+route('POST', '/api/subscriptions/:id/renew', subscription.renewSubscription)
+route('POST', '/api/subscriptions/:id/records', subscription.createRecord)
+route('PUT', '/api/subscription-records/:rid', subscription.updateRecord)
+route('DELETE', '/api/subscription-records/:rid', subscription.deleteRecord)
+
 route('GET', '/api/ip', network.myIp)
 route('GET', '/api/dns', dns.lookup)
 
@@ -212,6 +223,7 @@ async function cleanup(env: Env) {
   const removedFiles = await files.cleanupExpiredFiles(env)
   await notes.cleanupNoteVersions(env)
   await todo.cleanupTodos(env)
+  await subscription.advanceDueAutoRenewals(env)
   const reminded = await notify.dispatchReminders(env)
   await notify.cleanupNotifications(env)
   await webshell.cleanupWebshell(env)
