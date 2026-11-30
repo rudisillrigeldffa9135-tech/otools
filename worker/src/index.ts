@@ -13,6 +13,7 @@ import * as anniversary from './anniversary'
 import * as auth from './auth'
 import * as calendar from './calendar'
 import * as dns from './dns'
+import * as events from './events'
 import * as files from './files'
 import { ApiError, fail, now, ok } from './lib'
 import * as network from './network'
@@ -171,6 +172,23 @@ route('POST', '/api/subscriptions/:id/renew', subscription.renewSubscription)
 route('POST', '/api/subscriptions/:id/records', subscription.createRecord)
 route('PUT', '/api/subscription-records/:rid', subscription.updateRecord)
 route('DELETE', '/api/subscription-records/:rid', subscription.deleteRecord)
+
+// 事件记录与多视角分析
+route('GET', '/api/events/overview', events.overview)
+route('POST', '/api/events/categories/seed-presets', events.seedPresets)
+route('POST', '/api/events/categories', events.createCategory)
+route('PUT', '/api/events/categories/:id', events.updateCategory)
+route('DELETE', '/api/events/categories/:id', events.deleteCategory)
+route('POST', '/api/events/records', events.createRecord)
+route('GET', '/api/events/records/:id/context', events.getRecordContext)
+route('PUT', '/api/events/records/:id', events.updateRecord)
+route('DELETE', '/api/events/records/:id', events.deleteRecord)
+route('POST', '/api/events/relations', events.createRelation)
+route('DELETE', '/api/events/relations/:id', events.deleteRelation)
+route('GET', '/api/events/analytics/summary', events.analyticsSummary)
+route('GET', '/api/events/analytics/timeseries', events.analyticsTimeseries)
+route('GET', '/api/events/export', events.exportAll)
+route('POST', '/api/events/import', events.importAll)
 
 route('GET', '/api/ip', network.myIp)
 route('GET', '/api/dns', dns.lookup)
