@@ -141,7 +141,7 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
 
 <template>
   <view class="space-y-3">
-    <view class="border-base flex items-center justify-between border rounded-xl bg-card p-3.5">
+    <view class="flex items-center justify-between border border-line rounded-xl bg-card p-3.5">
       <view>
         <text class="block text-13px text-main font-600">住院用药医嘱</text>
         <text class="text-11px text-muted">区分长期/临时医嘱，支持每日用药或输液执行打卡</text>
@@ -155,7 +155,7 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
       </view>
     </view>
 
-    <view v-if="medications.length === 0" class="border-base border rounded-xl border-dashed bg-card/50 py-10 text-center text-12px text-muted">
+    <view v-if="medications.length === 0" class="border border-line rounded-xl border-dashed bg-card/50 py-10 text-center text-12px text-muted">
       暂无用药医嘱，点击右上角添加
     </view>
 
@@ -163,7 +163,7 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
       <view
         v-for="m in activeMeds"
         :key="m.id"
-        class="border-base border rounded-xl bg-card p-3.5 space-y-2"
+        class="border border-line rounded-xl bg-card p-3.5 space-y-2"
       >
         <view class="flex items-start justify-between gap-2">
           <view class="min-w-0 flex-1">
@@ -193,7 +193,7 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
           </view>
         </view>
 
-        <view class="border-base/60 flex items-center justify-between border-t pt-2 text-11px text-muted">
+        <view class="flex items-center justify-between border-t border-line/60 pt-2 text-11px text-muted">
           <text>{{ m.notes || `起于 ${m.startDate}` }}</text>
           <view class="flex items-center gap-3">
             <text class="cursor-pointer hover:text-main" @click="openEditMed(m)">编辑</text>
@@ -203,12 +203,12 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
         </view>
       </view>
 
-      <view v-if="stoppedMeds.length > 0" class="border-base border rounded-xl bg-card/70 p-3.5 space-y-2">
+      <view v-if="stoppedMeds.length > 0" class="border border-line rounded-xl bg-card/70 p-3.5 space-y-2">
         <text class="block text-12px text-muted font-600">已停用医嘱 ({{ stoppedMeds.length }})</text>
         <view
           v-for="m in stoppedMeds"
           :key="m.id"
-          class="border-base/60 flex items-center justify-between border-b pb-2 text-12px last:border-b-0 last:pb-0"
+          class="flex items-center justify-between border-b border-line/60 pb-2 text-12px last:border-b-0 last:pb-0"
         >
           <view class="min-w-0 flex-1">
             <text class="text-muted line-through">{{ m.name }} {{ m.dose }}</text>
@@ -223,12 +223,12 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
     </view>
 
     <!-- Recent Med Logs -->
-    <view v-if="medLogs.length > 0" class="border-base border rounded-xl bg-card p-3.5 space-y-2">
+    <view v-if="medLogs.length > 0" class="border border-line rounded-xl bg-card p-3.5 space-y-2">
       <text class="block text-12px text-muted font-600">最近用药打卡</text>
       <view
         v-for="log in medLogs.slice(0, 12)"
         :key="log.id"
-        class="border-base/50 flex items-center justify-between border-b pb-1.5 text-12px last:border-b-0 last:pb-0"
+        class="flex items-center justify-between border-b border-line/50 pb-1.5 text-12px last:border-b-0 last:pb-0"
       >
         <view class="min-w-0 flex-1">
           <text class="text-main font-500">{{ medMap.get(log.medicationId)?.name || '药品' }}</text>
@@ -247,13 +247,13 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
       @close="showModal = false"
     >
       <view class="ot-hosp-modal bg-card text-main">
-        <view class="border-base flex shrink-0 items-center justify-between border-b px-4 py-3">
+        <view class="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
           <text class="text-15px text-main font-600">{{ editingMed ? '编辑医嘱' : '新增用药医嘱' }}</text>
           <view class="i-carbon-close cursor-pointer p-1 text-18px text-muted hover:text-main" @click="showModal = false" />
         </view>
         <scroll-view scroll-y class="ot-hosp-modal__scroll">
           <view class="box-border p-4 space-y-3">
-            <view class="border-base bg-page flex border rounded-lg p-0.5 text-12px">
+            <view class="flex border border-line rounded-lg bg-fill p-0.5 text-12px">
               <view
                 v-for="opt in MED_ORDER_OPTIONS"
                 :key="opt.value"
@@ -267,33 +267,33 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
 
             <view class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <view class="min-w-0">
-                <text class="mb-1 block text-12px text-muted">药品名称 *</text>
-                <input v-model="name" class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main" placeholder="如：头孢呋辛钠">
+                <text class="ot-hosp-label">药品名称 *</text>
+                <input v-model="name" class="ot-hosp-input" placeholder="如：头孢呋辛钠" placeholder-class="text-muted">
               </view>
               <view class="min-w-0">
-                <text class="mb-1 block text-12px text-muted">单次剂量/规格</text>
-                <input v-model="dose" class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main" placeholder="如：1.5g / 2片">
+                <text class="ot-hosp-label">单次剂量/规格</text>
+                <input v-model="dose" class="ot-hosp-input" placeholder="如：1.5g / 2片" placeholder-class="text-muted">
               </view>
             </view>
 
             <view class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <view class="min-w-0">
-                <text class="mb-1 block text-12px text-muted">给药途径</text>
+                <text class="ot-hosp-label">给药途径</text>
                 <picker
                   mode="selector"
                   :range="MED_ROUTE_OPTIONS.map(r => r.label)"
                   :value="Math.max(0, MED_ROUTE_OPTIONS.findIndex(r => r.value === route))"
                   @change="(e: any) => { route = MED_ROUTE_OPTIONS[Number(e.detail?.value ?? 0)].value }"
                 >
-                  <view class="border-base bg-page box-border flex items-center justify-between border rounded-lg px-3 py-2 text-13px text-main">
+                  <view class="ot-hosp-picker">
                     <text>{{ MED_ROUTE_OPTIONS.find(r => r.value === route)?.label }}</text>
                     <view class="i-carbon-chevron-down text-14px text-muted" />
                   </view>
                 </picker>
               </view>
               <view class="min-w-0">
-                <text class="mb-1 block text-12px text-muted">给药频次</text>
-                <input v-model="frequency" class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main" placeholder="如：bid / q8h / 饭后">
+                <text class="ot-hosp-label">给药频次</text>
+                <input v-model="frequency" class="ot-hosp-input" placeholder="如：bid / q8h / 饭后" placeholder-class="text-muted">
               </view>
             </view>
 
@@ -301,7 +301,7 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
               <text
                 v-for="f in MED_FREQ_SUGGESTIONS"
                 :key="f"
-                class="border-base bg-page cursor-pointer border rounded px-2 py-0.5 text-11px text-muted hover:text-main"
+                class="cursor-pointer border border-line rounded-6px bg-fill px-2 py-0.5 text-11px text-muted hover:text-main"
                 @click="frequency = f.split(' ')[0]"
               >
                 {{ f }}
@@ -309,21 +309,21 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
             </view>
 
             <view>
-              <text class="mb-1 block text-12px text-muted">用途 / 适应症</text>
-              <input v-model="purpose" class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main" placeholder="如：预防感染 / 降压 / 止痛">
+              <text class="ot-hosp-label">用途 / 适应症</text>
+              <input v-model="purpose" class="ot-hosp-input" placeholder="如：预防感染 / 降压 / 止痛" placeholder-class="text-muted">
             </view>
 
             <view>
-              <text class="mb-1 block text-12px text-muted">注意事项 / 用药反应</text>
-              <textarea v-model="notes" class="border-base bg-page box-border min-h-60px w-full border rounded-lg px-3 py-2 text-13px text-main" placeholder="如：需避光慢滴 / 餐后半小时服用" />
+              <text class="ot-hosp-label">注意事项 / 用药反应</text>
+              <textarea v-model="notes" class="ot-hosp-textarea" placeholder="如：需避光慢滴 / 餐后半小时服用" placeholder-class="text-muted" />
             </view>
           </view>
         </scroll-view>
-        <view class="border-base flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3 pb-safe">
-          <view class="border-base cursor-pointer border rounded-lg px-4 py-1.5 text-12px text-main" @click="showModal = false">
+        <view class="flex shrink-0 items-center justify-end gap-2 border-t border-line px-4 py-3 pb-safe">
+          <view class="cursor-pointer border border-line rounded-10px px-4 py-1.5 text-12px text-main" @click="showModal = false">
             取消
           </view>
-          <view class="cursor-pointer rounded-lg bg-primary px-4 py-1.5 text-12px text-white font-500" :class="{ 'opacity-50': saving }" @click="handleSaveMed">
+          <view class="cursor-pointer rounded-10px bg-primary px-4 py-1.5 text-12px text-white font-500" :class="{ 'opacity-50': saving }" @click="handleSaveMed">
             {{ saving ? '保存中...' : '保存' }}
           </view>
         </view>
@@ -343,8 +343,44 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
 
 .ot-hosp-modal__scroll {
   width: 100%;
-  max-height: calc(88vh - 112px);
+  max-height: calc(88vh - 116px);
   min-height: 0;
   box-sizing: border-box;
+}
+
+.ot-hosp-label {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 11px;
+  color: var(--ot-text-3);
+}
+
+.ot-hosp-input,
+.ot-hosp-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--ot-text);
+  background: var(--ot-fill);
+  border: 1px solid var(--ot-border);
+}
+
+.ot-hosp-textarea {
+  width: 100%;
+  height: 76px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ot-text);
+  background: var(--ot-fill);
+  border: 1px solid var(--ot-border);
 }
 </style>

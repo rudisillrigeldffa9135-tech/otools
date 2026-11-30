@@ -60,13 +60,13 @@ function handleDelete(id: number) {
 <template>
   <view class="space-y-3">
     <!-- Filter & Add Actions -->
-    <view class="border-base flex flex-wrap items-center justify-between gap-2 border rounded-xl bg-card p-3">
+    <view class="flex flex-wrap items-center justify-between gap-2 border border-line rounded-xl bg-card p-3">
       <view class="flex flex-wrap gap-1.5">
         <view
           v-for="t in LOG_TYPES"
           :key="t.id"
           class="cursor-pointer rounded-lg px-2.5 py-1 text-12px"
-          :class="filterType === t.id ? 'bg-primary text-white font-600' : 'bg-page text-muted'"
+          :class="filterType === t.id ? 'bg-primary text-white font-600' : 'bg-fill text-muted'"
           @click="filterType = t.id"
         >
           {{ t.label }}
@@ -83,7 +83,7 @@ function handleDelete(id: number) {
       </view>
     </view>
 
-    <view v-if="logEntries.length === 0" class="border-base border rounded-xl border-dashed bg-card/50 py-10 text-center text-12px text-muted">
+    <view v-if="logEntries.length === 0" class="border border-line rounded-xl border-dashed bg-card/50 py-10 text-center text-12px text-muted">
       暂无查房、谈话、护理或检查记录
     </view>
 
@@ -92,7 +92,7 @@ function handleDelete(id: number) {
       <view
         v-for="item in logEntries"
         :key="item.id"
-        class="border-base border rounded-xl bg-card p-3.5 space-y-2"
+        class="border border-line rounded-xl bg-card p-3.5 space-y-2"
       >
         <view class="flex items-center justify-between gap-2">
           <view class="flex items-center gap-2">
@@ -121,7 +121,7 @@ function handleDelete(id: number) {
             查房医生：{{ (item.payload as RoundEntryPayload).doctor }}
           </text>
           <text class="block whitespace-pre-wrap text-13px text-main">{{ (item.payload as RoundEntryPayload).summary }}</text>
-          <text v-if="(item.payload as RoundEntryPayload).plan" class="bg-page block rounded-lg px-2.5 py-1.5 text-12px text-muted">
+          <text v-if="(item.payload as RoundEntryPayload).plan" class="block rounded-lg bg-fill px-2.5 py-1.5 text-12px text-muted">
             计划：{{ (item.payload as RoundEntryPayload).plan }}
           </text>
           <view v-if="(item.payload as RoundEntryPayload).todos?.length" class="flex flex-wrap gap-1.5">
@@ -147,7 +147,7 @@ function handleDelete(id: number) {
             </text>
           </view>
           <text class="block whitespace-pre-wrap text-12px text-main">{{ (item.payload as TalkEntryPayload).keyPoints }}</text>
-          <view v-if="(item.payload as TalkEntryPayload).questions?.length" class="border-base bg-page/60 border rounded-lg p-2 space-y-1">
+          <view v-if="(item.payload as TalkEntryPayload).questions?.length" class="border border-line rounded-lg bg-fill/60 p-2 space-y-1">
             <text class="block text-11px text-muted font-600">待提问清单：</text>
             <text
               v-for="(q, i) in (item.payload as TalkEntryPayload).questions"
@@ -162,7 +162,7 @@ function handleDelete(id: number) {
         <!-- Nursing -->
         <template v-else-if="item.entryType === 'nursing'">
           <view class="flex items-center gap-2">
-            <text class="bg-page rounded px-2 py-0.5 text-11px text-main font-500">{{ (item.payload as NursingEntryPayload).category }}</text>
+            <text class="rounded bg-fill px-2 py-0.5 text-11px text-main font-500">{{ (item.payload as NursingEntryPayload).category }}</text>
             <text v-if="(item.payload as NursingEntryPayload).tubeDueDate" class="rounded bg-amber-500/15 px-2 py-0.5 text-11px text-amber-500">
               管道更换日：{{ (item.payload as NursingEntryPayload).tubeDueDate }}
             </text>
@@ -179,7 +179,7 @@ function handleDelete(id: number) {
             </text>
           </view>
           <text class="block whitespace-pre-wrap text-12px text-main">{{ (item.payload as LabEntryPayload).summary }}</text>
-          <text v-if="(item.payload as LabEntryPayload).metricsText" class="bg-page block rounded px-2.5 py-1 text-11px text-muted">
+          <text v-if="(item.payload as LabEntryPayload).metricsText" class="block rounded bg-fill px-2.5 py-1 text-11px text-muted">
             指标：{{ (item.payload as LabEntryPayload).metricsText }}
           </text>
         </template>

@@ -110,7 +110,7 @@ async function handleSave() {
     @close="emit('close')"
   >
     <view class="ot-hosp-modal bg-card text-main">
-      <view class="border-base flex shrink-0 items-center justify-between border-b px-4 py-3">
+      <view class="flex shrink-0 items-center justify-between border-b border-line px-4 py-3.5">
         <text class="text-15px text-main font-600">
           {{ editing ? '编辑住院周期' : '新建住院周期' }}
         </text>
@@ -121,26 +121,27 @@ async function handleSave() {
         <view class="box-border p-4 space-y-3.5">
           <view class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <view class="min-w-0">
-              <text class="mb-1 block text-12px text-muted">就诊人 *</text>
+              <text class="ot-hosp-label">就诊人 *</text>
               <input
                 v-model="patientName"
-                class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
+                class="ot-hosp-input"
                 placeholder="如：本人 / 父亲 / 母亲"
+                placeholder-class="text-muted"
               >
             </view>
             <view class="min-w-0">
-              <text class="mb-1 block text-12px text-muted">住院状态</text>
-              <view class="border-base bg-page box-border flex border rounded-lg p-0.5 text-12px">
+              <text class="ot-hosp-label">住院状态</text>
+              <view class="box-border h-38px flex items-center border border-line rounded-10px bg-fill p-1 text-12px">
                 <view
-                  class="flex-1 cursor-pointer rounded-md py-1.5 text-center"
-                  :class="status === 'admitted' ? 'bg-primary text-white font-600' : 'text-muted'"
+                  class="h-full flex flex-1 cursor-pointer items-center justify-center rounded-7px transition-colors"
+                  :class="status === 'admitted' ? 'bg-card text-primary font-600 shadow-sm' : 'text-muted'"
                   @click="status = 'admitted'"
                 >
                   住院中
                 </view>
                 <view
-                  class="flex-1 cursor-pointer rounded-md py-1.5 text-center"
-                  :class="status === 'discharged' ? 'bg-primary text-white font-600' : 'text-muted'"
+                  class="h-full flex flex-1 cursor-pointer items-center justify-center rounded-7px transition-colors"
+                  :class="status === 'discharged' ? 'bg-card text-primary font-600 shadow-sm' : 'text-muted'"
                   @click="status = 'discharged'"
                 >
                   已出院
@@ -151,65 +152,70 @@ async function handleSave() {
 
           <view class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <view class="min-w-0 sm:col-span-2">
-              <text class="mb-1 block text-12px text-muted">医院名称</text>
+              <text class="ot-hosp-label">医院名称</text>
               <input
                 v-model="hospital"
-                class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
+                class="ot-hosp-input"
                 placeholder="如：北京协和医院"
+                placeholder-class="text-muted"
               >
             </view>
             <view class="min-w-0">
-              <text class="mb-1 block text-12px text-muted">床号</text>
+              <text class="ot-hosp-label">床号</text>
               <input
                 v-model="bedNo"
-                class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
+                class="ot-hosp-input"
                 placeholder="如：12床"
+                placeholder-class="text-muted"
               >
             </view>
           </view>
 
           <view class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <view class="min-w-0">
-              <text class="mb-1 block text-12px text-muted">科室</text>
+              <text class="ot-hosp-label">科室</text>
               <input
                 v-model="department"
-                class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
+                class="ot-hosp-input"
                 placeholder="如：普外科 / 心内科"
+                placeholder-class="text-muted"
               >
             </view>
             <view class="min-w-0">
-              <text class="mb-1 block text-12px text-muted">主治医生</text>
+              <text class="ot-hosp-label">主治医生</text>
               <input
                 v-model="doctor"
-                class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
+                class="ot-hosp-input"
                 placeholder="如：李主任"
+                placeholder-class="text-muted"
               >
             </view>
           </view>
 
           <view>
-            <text class="mb-1 block text-12px text-muted">入院诊断 / 病因</text>
+            <text class="ot-hosp-label">入院诊断 / 病因</text>
             <input
               v-model="diagnosis"
-              class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
+              class="ot-hosp-input"
               placeholder="简述入院诊断或主要症状"
+              placeholder-class="text-muted"
             >
           </view>
 
           <view class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <view class="min-w-0">
-              <text class="mb-1 block text-12px text-muted">入院日期 *</text>
+              <text class="ot-hosp-label">入院日期 *</text>
               <picker mode="date" :value="admitDate" @change="(e: any) => { admitDate = e.detail?.value || admitDate }">
-                <view class="border-base bg-page box-border flex items-center justify-between border rounded-lg px-3 py-2 text-13px text-main">
+                <view class="ot-hosp-picker">
                   <text>{{ admitDate }}</text>
                   <view class="i-carbon-calendar text-14px text-muted" />
                 </view>
               </picker>
             </view>
             <view class="min-w-0">
-              <text class="mb-1 block text-12px text-muted">手术日期（可选，用于算术后天数）</text>
+              <text class="ot-hosp-label">手术日期（可选）</text>
               <picker mode="date" :value="surgeryDate" @change="(e: any) => { surgeryDate = e.detail?.value || '' }">
-                <view class="border-base bg-page box-border flex items-center justify-between border rounded-lg px-3 py-2 text-13px">
+                <view class="ot-hosp-picker">
                   <text :class="surgeryDate ? 'text-main' : 'text-muted'">{{ surgeryDate || '未设置' }}</text>
                   <view class="flex items-center gap-1.5">
                     <text v-if="surgeryDate" class="text-11px text-primary" @click.stop="surgeryDate = ''">清除</text>
@@ -221,9 +227,9 @@ async function handleSave() {
           </view>
 
           <view v-if="status === 'discharged'">
-            <text class="mb-1 block text-12px text-muted">出院日期 *</text>
+            <text class="ot-hosp-label">出院日期 *</text>
             <picker mode="date" :value="dischargeDate || todayYmd()" @change="(e: any) => { dischargeDate = e.detail?.value || todayYmd() }">
-              <view class="border-base bg-page box-border flex items-center justify-between border rounded-lg px-3 py-2 text-13px text-main">
+              <view class="ot-hosp-picker">
                 <text>{{ dischargeDate || todayYmd() }}</text>
                 <view class="i-carbon-calendar text-14px text-muted" />
               </view>
@@ -231,22 +237,23 @@ async function handleSave() {
           </view>
 
           <view>
-            <text class="mb-1 block text-12px text-muted">陪护备注 / 注意事项</text>
+            <text class="ot-hosp-label">陪护备注 / 注意事项</text>
             <textarea
               v-model="notes"
-              class="border-base bg-page box-border min-h-68px w-full border rounded-lg px-3 py-2 text-13px text-main"
+              class="ot-hosp-textarea"
               placeholder="如：过敏史、饮食禁忌、医保备案信息等..."
+              placeholder-class="text-muted"
             />
           </view>
         </view>
       </scroll-view>
 
-      <view class="border-base flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3 pb-safe">
-        <view class="border-base cursor-pointer border rounded-lg px-4 py-1.5 text-12px text-main" @click="emit('close')">
+      <view class="flex shrink-0 items-center justify-end gap-2 border-t border-line px-4 py-3 pb-safe">
+        <view class="cursor-pointer border border-line rounded-10px px-4 py-1.5 text-12px text-main" @click="emit('close')">
           取消
         </view>
         <view
-          class="cursor-pointer rounded-lg bg-primary px-4 py-1.5 text-12px text-white font-500"
+          class="cursor-pointer rounded-10px bg-primary px-4 py-1.5 text-12px text-white font-500"
           :class="{ 'opacity-50': saving }"
           @click="handleSave"
         >
@@ -268,8 +275,44 @@ async function handleSave() {
 
 .ot-hosp-modal__scroll {
   width: 100%;
-  max-height: calc(88vh - 112px);
+  max-height: calc(88vh - 116px);
   min-height: 0;
   box-sizing: border-box;
+}
+
+.ot-hosp-label {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 11px;
+  color: var(--ot-text-3);
+}
+
+.ot-hosp-input,
+.ot-hosp-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--ot-text);
+  background: var(--ot-fill);
+  border: 1px solid var(--ot-border);
+}
+
+.ot-hosp-textarea {
+  width: 100%;
+  height: 76px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ot-text);
+  background: var(--ot-fill);
+  border: 1px solid var(--ot-border);
 }
 </style>

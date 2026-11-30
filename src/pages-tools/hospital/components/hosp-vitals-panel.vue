@@ -83,7 +83,7 @@ function handleDelete(id: number) {
 <template>
   <view class="space-y-3">
     <!-- Latest Summary -->
-    <view class="border-base border rounded-xl bg-card p-3.5 space-y-3">
+    <view class="border border-line rounded-xl bg-card p-3.5 space-y-3">
       <view class="flex items-center justify-between">
         <text class="text-13px text-main font-600">最近生命体征</text>
         <view
@@ -96,25 +96,25 @@ function handleDelete(id: number) {
       </view>
 
       <view class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <view class="border-base bg-page/60 border rounded-lg p-2.5">
+        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
           <text class="block text-11px text-muted">体温</text>
           <text class="mt-0.5 block text-17px font-700" :class="(latest?.tempC ?? 0) >= 37.3 ? 'text-rose-500' : 'text-main'">
             {{ latest?.tempC != null ? `${latest.tempC} ℃` : '-' }}
           </text>
         </view>
-        <view class="border-base bg-page/60 border rounded-lg p-2.5">
+        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
           <text class="block text-11px text-muted">血压</text>
           <text class="mt-0.5 block text-17px text-main font-700">
             {{ latest?.sbp != null && latest?.dbp != null ? `${latest.sbp}/${latest.dbp}` : '-' }}
           </text>
         </view>
-        <view class="border-base bg-page/60 border rounded-lg p-2.5">
+        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
           <text class="block text-11px text-muted">心率</text>
           <text class="mt-0.5 block text-17px text-main font-700">
             {{ latest?.hr != null ? `${latest.hr} 次/分` : '-' }}
           </text>
         </view>
-        <view class="border-base bg-page/60 border rounded-lg p-2.5">
+        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
           <text class="block text-11px text-muted">血氧 SpO2</text>
           <text class="mt-0.5 block text-17px font-700" :class="(latest?.spo2 ?? 100) < 95 ? 'text-amber-500' : 'text-emerald-500'">
             {{ latest?.spo2 != null ? `${latest.spo2}%` : '-' }}
@@ -124,10 +124,10 @@ function handleDelete(id: number) {
     </view>
 
     <!-- Trend Chart -->
-    <view class="border-base border rounded-xl bg-card p-3.5 space-y-2.5">
+    <view class="border border-line rounded-xl bg-card p-3.5 space-y-2.5">
       <view class="flex flex-wrap items-center justify-between gap-2">
         <text class="text-12px text-main font-600">变化趋势</text>
-        <view class="border-base bg-page flex flex-wrap border rounded-lg p-0.5 text-11px">
+        <view class="flex flex-wrap border border-line rounded-lg bg-fill p-0.5 text-11px">
           <view
             v-for="opt in TREND_OPTIONS"
             :key="opt.key"
@@ -141,7 +141,7 @@ function handleDelete(id: number) {
       </view>
 
       <scroll-view v-if="trendPoints.length > 0" scroll-x class="w-full whitespace-nowrap">
-        <view class="border-base min-h-145px inline-flex items-end gap-3 border-b px-2 pb-2 pt-4">
+        <view class="min-h-145px inline-flex items-end gap-3 border-b border-line px-2 pb-2 pt-4">
           <view
             v-for="pt in trendPoints"
             :key="pt.id"
@@ -162,7 +162,7 @@ function handleDelete(id: number) {
     </view>
 
     <!-- History List -->
-    <view class="border-base border rounded-xl bg-card p-3.5 space-y-2">
+    <view class="border border-line rounded-xl bg-card p-3.5 space-y-2">
       <text class="block text-12px text-muted font-600">体征明细 ({{ vitalEntries.length }})</text>
       <view v-if="vitalEntries.length === 0" class="py-6 text-center text-12px text-muted">
         暂无体征记录
@@ -170,7 +170,7 @@ function handleDelete(id: number) {
       <view
         v-for="item in vitalEntries"
         :key="item.id"
-        class="border-base/60 bg-page/50 flex items-center justify-between gap-2 border rounded-lg px-3 py-2 text-12px"
+        class="flex items-center justify-between gap-2 border border-line/60 rounded-lg bg-fill/50 px-3 py-2 text-12px"
       >
         <view class="min-w-0 flex-1 cursor-pointer" @click="emit('edit', item)">
           <text class="block text-11px text-muted">{{ formatDateTime(item.recordedAt) }}</text>

@@ -77,29 +77,29 @@ function handleDelete(id: number) {
 <template>
   <view class="space-y-3">
     <!-- Window Bar & Summary Cards -->
-    <view class="border-base border rounded-xl bg-card p-3.5 space-y-3">
+    <view class="border border-line rounded-14px bg-card p-4 space-y-3.5">
       <view class="flex flex-wrap items-center justify-between gap-2">
         <view class="flex items-center gap-1.5">
-          <view class="border-base cursor-pointer border rounded-lg p-1 text-muted hover:text-main" @click="shiftDay(-1)">
+          <view class="cursor-pointer border border-line rounded-8px bg-fill p-1 text-muted hover:text-main" @click="shiftDay(-1)">
             <view class="i-carbon-chevron-left text-14px" />
           </view>
           <text class="text-12px text-main font-600">{{ win.label }}</text>
-          <view class="border-base cursor-pointer border rounded-lg p-1 text-muted hover:text-main" @click="shiftDay(1)">
+          <view class="cursor-pointer border border-line rounded-8px bg-fill p-1 text-muted hover:text-main" @click="shiftDay(1)">
             <view class="i-carbon-chevron-right text-14px" />
           </view>
         </view>
 
-        <view class="border-base bg-page flex shrink-0 border rounded-lg p-0.5 text-11px">
+        <view class="flex shrink-0 border border-line rounded-8px bg-fill p-0.5 text-11px">
           <view
-            class="cursor-pointer rounded-md px-2 py-1"
-            :class="windowMode === 'clinical7' ? 'bg-primary text-white font-600' : 'text-muted'"
+            class="cursor-pointer rounded-6px px-2.5 py-1"
+            :class="windowMode === 'clinical7' ? 'bg-card text-primary font-600 shadow-sm' : 'text-muted'"
             @click="windowMode = 'clinical7'"
           >
             07:00 班次
           </view>
           <view
-            class="cursor-pointer rounded-md px-2 py-1"
-            :class="windowMode === 'calendar' ? 'bg-primary text-white font-600' : 'text-muted'"
+            class="cursor-pointer rounded-6px px-2.5 py-1"
+            :class="windowMode === 'calendar' ? 'bg-card text-primary font-600 shadow-sm' : 'text-muted'"
             @click="windowMode = 'calendar'"
           >
             自然日
@@ -108,17 +108,17 @@ function handleDelete(id: number) {
       </view>
 
       <view class="grid grid-cols-3 gap-2.5">
-        <view class="border-base bg-page/60 border rounded-lg p-2.5">
+        <view class="rounded-10px bg-fill p-3">
           <text class="block text-11px text-muted">总入量</text>
           <text class="mt-0.5 block text-18px text-sky-500 font-700">{{ summary.inTotalMl }}</text>
           <text class="text-10px text-muted">ml</text>
         </view>
-        <view class="border-base bg-page/60 border rounded-lg p-2.5">
+        <view class="rounded-10px bg-fill p-3">
           <text class="block text-11px text-muted">总出量</text>
           <text class="mt-0.5 block text-18px text-amber-500 font-700">{{ summary.outTotalMl }}</text>
           <text class="text-10px text-muted">ml</text>
         </view>
-        <view class="border-base bg-page/60 border rounded-lg p-2.5">
+        <view class="rounded-10px bg-fill p-3">
           <text class="block text-11px text-muted">净平衡 (入-出)</text>
           <text
             class="mt-0.5 block text-18px font-700"
@@ -130,25 +130,25 @@ function handleDelete(id: number) {
         </view>
       </view>
 
-      <view v-if="summary.inByCategory.length > 0 || summary.outByCategory.length > 0" class="border-base/60 flex flex-wrap gap-2 border-t pt-2.5 text-11px text-muted">
-        <text v-for="c in summary.inByCategory" :key="`in-${c.category}`" class="rounded bg-sky-500/10 px-2 py-0.5 text-sky-500">
+      <view v-if="summary.inByCategory.length > 0 || summary.outByCategory.length > 0" class="flex flex-wrap gap-2 border-t border-line pt-2.5 text-11px text-muted">
+        <text v-for="c in summary.inByCategory" :key="`in-${c.category}`" class="rounded-6px bg-sky-500/10 px-2 py-0.5 text-sky-500">
           入·{{ c.category }} {{ c.ml }}ml
         </text>
-        <text v-for="c in summary.outByCategory" :key="`out-${c.category}`" class="rounded bg-amber-500/10 px-2 py-0.5 text-amber-500">
+        <text v-for="c in summary.outByCategory" :key="`out-${c.category}`" class="rounded-6px bg-amber-500/10 px-2 py-0.5 text-amber-500">
           出·{{ c.category }} {{ c.ml }}ml
         </text>
       </view>
     </view>
 
     <!-- Quick Presets -->
-    <view class="border-base border rounded-xl bg-card p-3.5 space-y-2.5">
-      <view class="flex items-center justify-between">
-        <text class="text-12px text-main font-600">床旁快捷录入</text>
+    <view class="border border-line rounded-14px bg-card p-4 space-y-2.5">
+      <view class="flex flex-wrap items-center justify-between gap-2">
+        <text class="text-13px text-main font-600">床旁快捷录入</text>
         <view class="flex items-center gap-2">
-          <text class="cursor-pointer rounded-md bg-sky-500/15 px-2.5 py-1 text-11px text-sky-500 font-500" @click="emit('addCustom', 'in')">
+          <text class="cursor-pointer rounded-8px bg-sky-500/12 px-2.5 py-1 text-11px text-sky-500 font-500" @click="emit('addCustom', 'in')">
             + 自定义入量
           </text>
-          <text class="cursor-pointer rounded-md bg-amber-500/15 px-2.5 py-1 text-11px text-amber-500 font-500" @click="emit('addCustom', 'out')">
+          <text class="cursor-pointer rounded-8px bg-amber-500/12 px-2.5 py-1 text-11px text-amber-500 font-500" @click="emit('addCustom', 'out')">
             + 自定义出量
           </text>
         </view>
@@ -158,7 +158,7 @@ function handleDelete(id: number) {
         <view
           v-for="p in IO_QUICK_PRESETS"
           :key="p.label"
-          class="border-base bg-page cursor-pointer border rounded-lg px-2.5 py-1.5 text-12px text-main hover:border-primary"
+          class="cursor-pointer border border-line rounded-8px bg-fill px-2.5 py-1.5 text-12px text-main hover:border-primary"
           @click="quickAdd(p)"
         >
           {{ p.label }}
@@ -167,7 +167,7 @@ function handleDelete(id: number) {
     </view>
 
     <!-- Details List -->
-    <view class="border-base border rounded-xl bg-card p-3.5">
+    <view class="border border-line rounded-14px bg-card p-4">
       <text class="mb-2.5 block text-12px text-muted font-600">本时段出入量明细 ({{ summary.items.length }})</text>
       <view v-if="summary.items.length === 0" class="py-8 text-center text-12px text-muted">
         当前统计窗口暂无出入量记录
@@ -176,12 +176,12 @@ function handleDelete(id: number) {
         <view
           v-for="item in summary.items"
           :key="item.id"
-          class="border-base/60 bg-page/50 flex items-center justify-between gap-2 border rounded-lg px-3 py-2 text-12px"
+          class="flex items-center justify-between gap-2 rounded-10px bg-fill px-3 py-2.5 text-12px"
         >
-          <view class="min-w-0 flex flex-1 items-center gap-2.5" @click="emit('edit', item)">
+          <view class="min-w-0 flex flex-1 cursor-pointer items-center gap-2.5" @click="emit('edit', item)">
             <view
-              class="shrink-0 rounded px-1.5 py-0.5 text-10px font-600"
-              :class="item.payload.direction === 'in' ? 'bg-sky-500/15 text-sky-500' : 'bg-amber-500/15 text-amber-500'"
+              class="shrink-0 rounded-md px-1.5 py-0.5 text-10px font-600"
+              :class="item.payload.direction === 'in' ? 'bg-sky-500/12 text-sky-500' : 'bg-amber-500/12 text-amber-500'"
             >
               {{ item.payload.direction === 'in' ? '入量' : '出量' }}
             </view>

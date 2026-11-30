@@ -127,9 +127,9 @@ function onPickAdmission(e: any) {
     <!-- Empty State -->
     <view
       v-if="admissions.length === 0 && !loading"
-      class="border-base flex flex-col items-center justify-center gap-4 border rounded-xl border-dashed bg-card/50 p-8 text-center"
+      class="flex flex-col items-center justify-center gap-4 border border-line rounded-14px border-dashed bg-card p-10 text-center"
     >
-      <view class="rounded-full bg-primary/15 p-4 text-primary">
+      <view class="rounded-full bg-primary/10 p-4 text-primary">
         <view class="i-carbon-hospital-bed text-32px" />
       </view>
       <view class="max-w-420px space-y-1.5">
@@ -139,7 +139,7 @@ function onPickAdmission(e: any) {
         </text>
       </view>
       <view
-        class="flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-12px text-white font-500"
+        class="flex cursor-pointer items-center gap-1.5 rounded-10px bg-primary px-4 py-2 text-12px text-white font-500"
         @click="openNewAdm"
       >
         <view class="i-carbon-add text-15px" />
@@ -150,7 +150,7 @@ function onPickAdmission(e: any) {
     <!-- Main Workspace -->
     <view v-else-if="activeAdm" class="space-y-3">
       <!-- Admission Header Card -->
-      <view class="border-base border rounded-xl bg-card p-3.5 space-y-3">
+      <view class="border border-line rounded-14px bg-card p-4 space-y-3">
         <view class="flex flex-wrap items-center justify-between gap-2">
           <view class="min-w-0 flex flex-wrap items-center gap-2">
             <picker
@@ -159,7 +159,7 @@ function onPickAdmission(e: any) {
               :value="Math.max(0, admissions.findIndex(a => a.id === activeAdm?.id))"
               @change="onPickAdmission"
             >
-              <view class="border-base bg-page flex cursor-pointer items-center gap-1.5 border rounded-lg px-3 py-1.5 text-13px text-main font-600">
+              <view class="flex cursor-pointer items-center gap-1.5 border border-line rounded-10px bg-fill px-3 py-1.5 text-13px text-main font-600">
                 <text class="truncate">{{ activeAdm.patientName }}</text>
                 <view class="i-carbon-chevron-down shrink-0 text-14px text-muted" />
               </view>
@@ -167,14 +167,14 @@ function onPickAdmission(e: any) {
 
             <text
               class="rounded-md px-2 py-0.5 text-11px font-600"
-              :class="activeAdm.status === 'admitted' ? 'bg-emerald-500/15 text-emerald-500' : 'bg-page text-muted'"
+              :class="activeAdm.status === 'admitted' ? 'bg-emerald-500/12 text-emerald-500' : 'bg-fill text-muted'"
             >
               {{ activeAdm.status === 'admitted' ? `住院第 ${hospDays} 天` : `已出院 · 共 ${hospDays} 天` }}
             </text>
 
             <text
               v-if="postOpDays !== null"
-              class="rounded-md bg-amber-500/15 px-2 py-0.5 text-11px text-amber-500 font-600"
+              class="rounded-md bg-amber-500/12 px-2 py-0.5 text-11px text-amber-500 font-600"
             >
               术后第 {{ postOpDays }} 天
             </text>
@@ -182,7 +182,7 @@ function onPickAdmission(e: any) {
 
           <view class="flex shrink-0 items-center gap-2 text-12px">
             <view
-              class="border-base bg-page cursor-pointer border rounded-lg px-2.5 py-1 text-primary"
+              class="cursor-pointer border border-line rounded-8px bg-fill px-2.5 py-1 text-primary font-500"
               @click="openNewAdm"
             >
               + 新周期
@@ -198,48 +198,48 @@ function onPickAdmission(e: any) {
           </text>
           <text v-if="activeAdm.doctor">主治：{{ activeAdm.doctor }}</text>
           <text>入院：{{ activeAdm.admitDate }}{{ activeAdm.dischargeDate ? ` ~ ${activeAdm.dischargeDate}` : '' }}</text>
-          <text v-if="activeAdm.diagnosis" class="text-main">诊断：{{ activeAdm.diagnosis }}</text>
+          <text v-if="activeAdm.diagnosis" class="text-main font-500">诊断：{{ activeAdm.diagnosis }}</text>
         </view>
 
         <!-- Bedside Quick Actions -->
         <view class="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
           <view
-            class="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-sky-500/15 py-2 text-12px text-sky-500 font-600"
+            class="flex cursor-pointer items-center justify-center gap-1.5 border border-line rounded-10px bg-fill py-2 text-12px text-main font-500 hover:border-sky-500/50"
             @click="openQuickRecord('io', 'in')"
           >
-            <view class="i-carbon-add text-14px" />
+            <view class="h-2 w-2 rounded-full bg-sky-500" />
             <text>记入量</text>
           </view>
           <view
-            class="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-amber-500/15 py-2 text-12px text-amber-500 font-600"
+            class="flex cursor-pointer items-center justify-center gap-1.5 border border-line rounded-10px bg-fill py-2 text-12px text-main font-500 hover:border-amber-500/50"
             @click="openQuickRecord('io', 'out')"
           >
-            <view class="i-carbon-add text-14px" />
+            <view class="h-2 w-2 rounded-full bg-amber-500" />
             <text>记出量</text>
           </view>
           <view
-            class="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-rose-500/15 py-2 text-12px text-rose-500 font-600"
+            class="flex cursor-pointer items-center justify-center gap-1.5 border border-line rounded-10px bg-fill py-2 text-12px text-main font-500 hover:border-rose-500/50"
             @click="openQuickRecord('vital')"
           >
-            <view class="i-carbon-activity text-14px" />
+            <view class="h-2 w-2 rounded-full bg-rose-500" />
             <text>记体征</text>
           </view>
           <view
-            class="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary/15 py-2 text-12px text-primary font-600"
+            class="flex cursor-pointer items-center justify-center gap-1.5 border border-line rounded-10px bg-fill py-2 text-12px text-main font-500 hover:border-primary/50"
             @click="openQuickRecord('round')"
           >
-            <view class="i-carbon-stethoscope text-14px" />
+            <view class="h-2 w-2 rounded-full bg-primary" />
             <text>记查房/谈话</text>
           </view>
         </view>
       </view>
 
       <!-- Tabs -->
-      <view class="border-base max-w-full flex flex-wrap items-center gap-1 border rounded-xl bg-card p-1">
+      <view class="max-w-full flex flex-wrap items-center gap-1 border border-line rounded-12px bg-card p-1">
         <view
           v-for="tab in TABS"
           :key="tab.id"
-          class="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-12px"
+          class="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-8px px-3 py-1.5 text-12px transition-colors"
           :class="activeTab === tab.id ? 'bg-primary text-white font-600' : 'text-muted hover:text-main'"
           @click="activeTab = tab.id"
         >

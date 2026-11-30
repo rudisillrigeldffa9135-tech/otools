@@ -55,12 +55,12 @@ function handleDelete(id: number) {
 <template>
   <view class="space-y-3">
     <!-- Balance Summary -->
-    <view class="border-base border rounded-xl bg-card p-3.5 space-y-3">
+    <view class="border border-line rounded-xl bg-card p-3.5 space-y-3">
       <view class="flex flex-wrap items-center justify-between gap-2">
         <text class="text-13px text-main font-600">住院费用与押金台账</text>
         <view class="flex items-center gap-2">
           <view
-            class="border-base bg-page flex cursor-pointer items-center gap-1 border rounded-lg px-2.5 py-1.5 text-12px text-main"
+            class="flex cursor-pointer items-center gap-1 border border-line rounded-lg bg-fill px-2.5 py-1.5 text-12px text-main"
             @click="openSummary"
           >
             <view class="i-carbon-document-export text-14px text-primary" />
@@ -77,15 +77,15 @@ function handleDelete(id: number) {
       </view>
 
       <view class="grid grid-cols-3 gap-2.5">
-        <view class="border-base bg-page/60 border rounded-lg p-2.5">
+        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
           <text class="block text-11px text-muted">预交押金</text>
           <text class="mt-0.5 block text-16px text-main font-700">¥{{ formatYuan(summary.depositCents) }}</text>
         </view>
-        <view class="border-base bg-page/60 border rounded-lg p-2.5">
+        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
           <text class="block text-11px text-muted">累计费用</text>
           <text class="mt-0.5 block text-16px text-amber-500 font-700">¥{{ formatYuan(summary.chargeCents) }}</text>
         </view>
-        <view class="border-base bg-page/60 border rounded-lg p-2.5">
+        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
           <text class="block text-11px text-muted">押金结余</text>
           <text
             class="mt-0.5 block text-16px font-700"
@@ -98,7 +98,7 @@ function handleDelete(id: number) {
     </view>
 
     <!-- List -->
-    <view class="border-base border rounded-xl bg-card p-3.5 space-y-2">
+    <view class="border border-line rounded-xl bg-card p-3.5 space-y-2">
       <text class="block text-12px text-muted font-600">费用明细 ({{ expenseEntries.length }})</text>
       <view v-if="expenseEntries.length === 0" class="py-8 text-center text-12px text-muted">
         暂无押金或费用记录
@@ -106,7 +106,7 @@ function handleDelete(id: number) {
       <view
         v-for="item in expenseEntries"
         :key="item.id"
-        class="border-base/60 bg-page/50 flex items-center justify-between gap-2 border rounded-lg px-3 py-2 text-12px"
+        class="flex items-center justify-between gap-2 border border-line/60 rounded-lg bg-fill/50 px-3 py-2 text-12px"
       >
         <view class="min-w-0 flex-1 cursor-pointer" @click="emit('edit', item)">
           <view class="flex items-center gap-1.5">
@@ -140,19 +140,19 @@ function handleDelete(id: number) {
       @close="showMdModal = false"
     >
       <view class="ot-hosp-modal bg-card text-main">
-        <view class="border-base flex shrink-0 items-center justify-between border-b px-4 py-3">
+        <view class="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
           <text class="text-15px text-main font-600">阶段 / 出院病历摘要 (Markdown)</text>
           <view class="i-carbon-close cursor-pointer p-1 text-18px text-muted hover:text-main" @click="showMdModal = false" />
         </view>
         <scroll-view scroll-y class="ot-hosp-modal__scroll">
           <view class="box-border p-4">
-            <text class="border-base bg-page block whitespace-pre-wrap border rounded-lg p-3 text-12px text-main leading-relaxed font-mono">
+            <text class="block whitespace-pre-wrap border border-line rounded-lg bg-fill p-3 text-12px text-main leading-relaxed font-mono">
               {{ mdContent }}
             </text>
           </view>
         </scroll-view>
-        <view class="border-base flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3 pb-safe">
-          <view class="border-base cursor-pointer border rounded-lg px-4 py-1.5 text-12px text-main" @click="showMdModal = false">
+        <view class="flex shrink-0 items-center justify-end gap-2 border-t border-line px-4 py-3 pb-safe">
+          <view class="cursor-pointer border border-line rounded-lg px-4 py-1.5 text-12px text-main" @click="showMdModal = false">
             关闭
           </view>
           <view class="cursor-pointer rounded-lg bg-primary px-4 py-1.5 text-12px text-white font-500" @click="handleCopyMd">
