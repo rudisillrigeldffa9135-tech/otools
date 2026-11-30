@@ -13,8 +13,8 @@ import * as anniversary from './anniversary'
 import * as auth from './auth'
 import * as calendar from './calendar'
 import * as dns from './dns'
-import * as events from './events'
 import * as files from './files'
+import * as hospital from './hospital'
 import { ApiError, fail, now, ok } from './lib'
 import * as network from './network'
 import * as notes from './notes'
@@ -173,22 +173,19 @@ route('POST', '/api/subscriptions/:id/records', subscription.createRecord)
 route('PUT', '/api/subscription-records/:rid', subscription.updateRecord)
 route('DELETE', '/api/subscription-records/:rid', subscription.deleteRecord)
 
-// 事件记录与多视角分析
-route('GET', '/api/events/overview', events.overview)
-route('POST', '/api/events/categories/seed-presets', events.seedPresets)
-route('POST', '/api/events/categories', events.createCategory)
-route('PUT', '/api/events/categories/:id', events.updateCategory)
-route('DELETE', '/api/events/categories/:id', events.deleteCategory)
-route('POST', '/api/events/records', events.createRecord)
-route('GET', '/api/events/records/:id/context', events.getRecordContext)
-route('PUT', '/api/events/records/:id', events.updateRecord)
-route('DELETE', '/api/events/records/:id', events.deleteRecord)
-route('POST', '/api/events/relations', events.createRelation)
-route('DELETE', '/api/events/relations/:id', events.deleteRelation)
-route('GET', '/api/events/analytics/summary', events.analyticsSummary)
-route('GET', '/api/events/analytics/timeseries', events.analyticsTimeseries)
-route('GET', '/api/events/export', events.exportAll)
-route('POST', '/api/events/import', events.importAll)
+// 住院记录
+route('GET', '/api/hospital/overview', hospital.overview)
+route('POST', '/api/hospital/admissions', hospital.createAdmission)
+route('PUT', '/api/hospital/admissions/:id', hospital.updateAdmission)
+route('DELETE', '/api/hospital/admissions/:id', hospital.deleteAdmission)
+route('POST', '/api/hospital/entries', hospital.createEntry)
+route('PUT', '/api/hospital/entries/:id', hospital.updateEntry)
+route('DELETE', '/api/hospital/entries/:id', hospital.deleteEntry)
+route('POST', '/api/hospital/medications', hospital.createMedication)
+route('PUT', '/api/hospital/medications/:id', hospital.updateMedication)
+route('DELETE', '/api/hospital/medications/:id', hospital.deleteMedication)
+route('POST', '/api/hospital/med-logs', hospital.createMedLog)
+route('DELETE', '/api/hospital/med-logs/:id', hospital.deleteMedLog)
 
 route('GET', '/api/ip', network.myIp)
 route('GET', '/api/dns', dns.lookup)
