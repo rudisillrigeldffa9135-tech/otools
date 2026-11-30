@@ -173,7 +173,7 @@ function metricLabel(fieldKey: string) {
 
       <view v-if="timeseries && timeseries.points.length > 0" class="space-y-3">
         <scroll-view scroll-x class="w-full whitespace-nowrap">
-          <view class="border-base h-160px inline-flex items-end gap-2.5 border-b px-2 pb-2 pt-4">
+          <view class="border-base min-h-160px inline-flex items-end gap-2.5 border-b px-2 pb-2 pt-4">
             <view
               v-for="pt in timeseries.points"
               :key="pt.recordId"
@@ -225,9 +225,9 @@ function metricLabel(fieldKey: string) {
         <text class="mb-3 block text-13px text-main font-600">各记录项目分布</text>
         <view v-if="summary && summary.byCategory.length > 0" class="space-y-2.5">
           <view v-for="item in summary.byCategory" :key="item.categoryId" class="space-y-1">
-            <view class="flex justify-between text-12px">
-              <text class="text-main font-500">{{ catMap.get(item.categoryId)?.name || '未知项目' }}</text>
-              <text class="text-muted">
+            <view class="flex justify-between gap-2 text-12px">
+              <text class="min-w-0 truncate text-main font-500">{{ catMap.get(item.categoryId)?.name || '未知项目' }}</text>
+              <text class="shrink-0 text-muted">
                 {{ item.count }} 条 ({{ summary.totalCount ? Math.round((item.count / summary.totalCount) * 100) : 0 }}%)
                 {{ item.totalDays > 0 ? ` · ${item.totalDays}天` : '' }}
               </text>
@@ -254,16 +254,16 @@ function metricLabel(fieldKey: string) {
           <view
             v-for="m in summary.metrics"
             :key="m.fieldKey"
-            class="border-base/60 flex items-center justify-between border-b pb-2 text-12px"
+            class="border-base/60 flex items-center justify-between gap-3 border-b pb-2 text-12px"
           >
-            <view>
+            <view class="min-w-0 flex-1">
               <text class="text-main font-500">{{ metricLabel(m.fieldKey) }}</text>
               <text v-if="m.unit" class="ml-1 text-11px text-muted">({{ m.unit }})</text>
               <text class="block text-11px text-muted">
                 {{ m.count }} 次 · 范围 {{ m.min }} ~ {{ m.max }}
               </text>
             </view>
-            <view class="text-right">
+            <view class="shrink-0 text-right">
               <text class="block text-main font-600">总 {{ Number(m.sum.toFixed(2)) }}</text>
               <text class="text-11px text-primary">均值 {{ m.avg }}</text>
             </view>

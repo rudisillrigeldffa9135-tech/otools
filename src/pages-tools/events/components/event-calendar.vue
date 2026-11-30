@@ -135,7 +135,7 @@ function heatClass(count: number) {
         <view
           v-for="cell in monthCells"
           :key="cell.key"
-          class="min-h-72px border rounded-lg p-1"
+          class="min-h-72px min-w-0 overflow-hidden border rounded-lg p-1"
           :class="cell.day
             ? (cell.key === todayKey ? 'border-primary bg-primary/5' : 'border-base/60 bg-page/40')
             : 'border-transparent bg-transparent'"

@@ -373,11 +373,11 @@ function handleImportPrompt() {
       <view class="min-w-0 flex-1 space-y-3">
         <!-- Toolbar -->
         <view class="flex flex-wrap items-center justify-between gap-2">
-          <view class="border-base flex items-center border rounded-xl bg-card p-1">
+          <view class="border-base max-w-full flex flex-wrap items-center border rounded-xl bg-card p-1">
             <view
               v-for="tab in VIEW_TABS"
               :key="tab.id"
-              class="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-12px"
+              class="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-12px"
               :class="activeView === tab.id ? 'bg-primary text-white font-600' : 'text-muted hover:text-main'"
               @click="activeView = tab.id"
             >
@@ -386,12 +386,12 @@ function handleImportPrompt() {
             </view>
           </view>
 
-          <view class="flex flex-wrap items-center gap-2">
-            <view class="border-base flex border rounded-lg bg-card p-0.5 text-11px">
+          <view class="max-w-full flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+            <view class="border-base flex shrink-0 border rounded-lg bg-card p-0.5 text-11px">
               <view
                 v-for="dp in DATE_PRESETS"
                 :key="dp.id"
-                class="cursor-pointer rounded-md px-2 py-1"
+                class="cursor-pointer whitespace-nowrap rounded-md px-2 py-1"
                 :class="datePreset === dp.id ? 'bg-page text-main font-600' : 'text-muted'"
                 @click="datePreset = dp.id"
               >
@@ -399,18 +399,18 @@ function handleImportPrompt() {
               </view>
             </view>
 
-            <view class="border-base flex items-center gap-1.5 border rounded-lg bg-card px-2.5 py-1.5">
-              <view class="i-carbon-search text-14px text-muted" />
+            <view class="border-base min-w-120px flex flex-1 items-center gap-1.5 border rounded-lg bg-card px-2.5 py-1.5 sm:flex-initial">
+              <view class="i-carbon-search shrink-0 text-14px text-muted" />
               <input
                 v-model="keyword"
-                class="w-130px text-12px text-main sm:w-160px"
+                class="min-w-0 w-full text-12px text-main sm:w-160px"
                 placeholder="搜索标题、地点、字段..."
                 placeholder-class="text-muted"
               >
             </view>
 
             <view
-              class="flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-12px text-white font-500"
+              class="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-primary px-3 py-1.5 text-12px text-white font-500"
               :class="{ 'opacity-40': categories.length === 0 }"
               @click="categories.length > 0 && openNewRecord()"
             >

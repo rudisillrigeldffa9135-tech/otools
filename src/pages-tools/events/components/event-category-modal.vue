@@ -141,22 +141,28 @@ async function handleSave() {
 </script>
 
 <template>
-  <view v-if="visible" class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3">
-    <view class="border-base max-h-90vh max-w-680px w-full flex flex-col border rounded-xl bg-card shadow-2xl">
+  <wd-popup
+    :model-value="visible"
+    position="center"
+    :z-index="1100"
+    custom-style="width: min(94vw, 680px); border-radius: 16px; overflow: hidden;"
+    @close="emit('close')"
+  >
+    <view class="ot-ev-modal bg-card text-main">
       <!-- Header -->
-      <view class="border-base flex items-center justify-between border-b px-4 py-3">
-        <view class="flex items-center gap-2">
-          <view :class="icon" class="text-18px" :style="{ color }" />
-          <text class="text-15px text-main font-600">
+      <view class="border-base flex shrink-0 items-center justify-between border-b px-4 py-3">
+        <view class="min-w-0 flex items-center gap-2">
+          <view :class="icon" class="shrink-0 text-18px" :style="{ color }" />
+          <text class="truncate text-15px text-main font-600">
             {{ editingCategory ? '编辑记录项目' : '新建自定义记录项目' }}
           </text>
         </view>
-        <view class="i-carbon-close cursor-pointer text-18px text-muted hover:text-main" @click="emit('close')" />
+        <view class="i-carbon-close shrink-0 cursor-pointer p-1 text-18px text-muted hover:text-main" @click="emit('close')" />
       </view>
 
       <!-- Body -->
-      <scroll-view scroll-y class="flex-1 p-4">
-        <view class="space-y-4">
+      <scroll-view scroll-y class="ot-ev-modal__scroll">
+        <view class="box-border p-4 space-y-4">
           <view v-if="!editingCategory" class="border-base bg-page/60 border rounded-lg p-3">
             <text class="mb-2 block text-11px text-muted">从预设模板快速填充（可继续自定义）：</text>
             <view class="flex flex-wrap gap-2">
@@ -173,15 +179,15 @@ async function handleSave() {
           </view>
 
           <view class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <view>
+            <view class="min-w-0">
               <text class="mb-1 block text-12px text-muted">项目名称 *</text>
               <input
                 v-model="name"
-                class="border-base bg-page w-full border rounded-lg px-3 py-2 text-13px text-main"
+                class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
                 placeholder="例如：健康记录 / 住院记录 / 旅游记录"
               >
             </view>
-            <view>
+            <view class="min-w-0">
               <text class="mb-1 block text-12px text-muted">时间形态</text>
               <picker
                 mode="selector"
@@ -189,9 +195,9 @@ async function handleSave() {
                 :value="Math.max(0, EVENT_MODES.findIndex(m => m.value === eventMode))"
                 @change="(e: any) => { eventMode = EVENT_MODES[Number(e.detail?.value ?? 0)].value }"
               >
-                <view class="border-base bg-page flex items-center justify-between border rounded-lg px-3 py-2 text-13px text-main">
-                  <text>{{ EVENT_MODES.find(m => m.value === eventMode)?.label }}</text>
-                  <view class="i-carbon-chevron-down text-14px text-muted" />
+                <view class="border-base bg-page box-border flex items-center justify-between border rounded-lg px-3 py-2 text-13px text-main">
+                  <text class="truncate">{{ EVENT_MODES.find(m => m.value === eventMode)?.label }}</text>
+                  <view class="i-carbon-chevron-down shrink-0 text-14px text-muted" />
                 </view>
               </picker>
             </view>
@@ -201,7 +207,7 @@ async function handleSave() {
             <text class="mb-1 block text-12px text-muted">项目描述</text>
             <input
               v-model="description"
-              class="border-base bg-page w-full border rounded-lg px-3 py-2 text-13px text-main"
+              class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
               placeholder="简短描述该项目记录的内容..."
             >
           </view>
@@ -266,7 +272,7 @@ async function handleSave() {
                 <view class="flex flex-wrap items-center gap-2">
                   <input
                     v-model="field.label"
-                    class="border-base min-w-120px flex-1 border rounded bg-card px-2.5 py-1.5 text-12px text-main"
+                    class="border-base box-border min-w-100px flex-1 border rounded bg-card px-2.5 py-1.5 text-12px text-main"
                     placeholder="字段名称"
                   >
                   <picker
@@ -275,7 +281,7 @@ async function handleSave() {
                     :value="Math.max(0, FIELD_TYPES.findIndex(ft => ft.value === field.type))"
                     @change="(e: any) => { field.type = FIELD_TYPES[Number(e.detail?.value ?? 0)].value }"
                   >
-                    <view class="border-base flex items-center gap-1 border rounded bg-card px-2.5 py-1.5 text-12px text-main">
+                    <view class="border-base flex shrink-0 items-center gap-1 border rounded bg-card px-2.5 py-1.5 text-12px text-main">
                       <text>{{ FIELD_TYPES.find(ft => ft.value === field.type)?.label }}</text>
                       <view class="i-carbon-chevron-down text-12px text-muted" />
                     </view>
@@ -283,11 +289,11 @@ async function handleSave() {
                   <input
                     v-if="field.type === 'number'"
                     v-model="field.unit"
-                    class="border-base w-20 border rounded bg-card px-2 py-1.5 text-12px text-main"
+                    class="border-base box-border w-20 shrink-0 border rounded bg-card px-2 py-1.5 text-12px text-main"
                     placeholder="单位"
                   >
                   <view
-                    class="i-carbon-trash-can cursor-pointer text-15px text-muted hover:text-red-500"
+                    class="i-carbon-trash-can shrink-0 cursor-pointer text-15px text-muted hover:text-red-500"
                     @click="removeField(idx)"
                   />
                 </view>
@@ -295,7 +301,7 @@ async function handleSave() {
                   <text class="shrink-0 text-11px text-muted">选项(逗号分隔):</text>
                   <input
                     :value="(field.options || []).map(o => o.label).join(', ')"
-                    class="border-base min-w-0 flex-1 border rounded bg-card px-2 py-1 text-12px text-main"
+                    class="border-base box-border min-w-0 flex-1 border rounded bg-card px-2 py-1 text-12px text-main"
                     placeholder="例如：门诊, 住院, 体检"
                     @input="(e: any) => updateOptionsText(idx, e.detail?.value ?? '')"
                   >
@@ -307,7 +313,7 @@ async function handleSave() {
       </scroll-view>
 
       <!-- Footer -->
-      <view class="border-base flex items-center justify-end gap-2 border-t px-4 py-3">
+      <view class="border-base flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3 pb-safe">
         <view class="border-base cursor-pointer border rounded-lg px-4 py-1.5 text-12px text-main" @click="emit('close')">
           取消
         </view>
@@ -320,5 +326,22 @@ async function handleSave() {
         </view>
       </view>
     </view>
-  </view>
+  </wd-popup>
 </template>
+
+<style lang="scss" scoped>
+.ot-ev-modal {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 88vh;
+  box-sizing: border-box;
+}
+
+.ot-ev-modal__scroll {
+  width: 100%;
+  max-height: calc(88vh - 112px);
+  min-height: 0;
+  box-sizing: border-box;
+}
+</style>

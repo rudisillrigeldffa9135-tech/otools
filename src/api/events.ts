@@ -12,11 +12,11 @@ import type {
 import { http } from '@/http/http'
 
 export function getEventsOverview() {
-  return http.get<{ categories: EventCategory[], records: EventRecord[] }>('/api/events/overview')
+  return http.get<{ categories: EventCategory[], records: EventRecord[] }>('/events/overview')
 }
 
 export function seedEventPresets(presetKeys?: string[]) {
-  return http.post<{ created: EventCategory[] }>('/api/events/categories/seed-presets', { presetKeys })
+  return http.post<{ created: EventCategory[] }>('/events/categories/seed-presets', { presetKeys })
 }
 
 export function createEventCategory(data: {
@@ -27,15 +27,15 @@ export function createEventCategory(data: {
   eventMode?: EventMode
   fieldsSchema: EventFieldDefinition[]
 }) {
-  return http.post<EventCategory>('/api/events/categories', data)
+  return http.post<EventCategory>('/events/categories', data)
 }
 
 export function updateEventCategory(id: number, data: Partial<EventCategory>) {
-  return http.put<EventCategory>(`/api/events/categories/${id}`, data)
+  return http.put<EventCategory>(`/events/categories/${id}`, data)
 }
 
 export function deleteEventCategory(id: number) {
-  return http.delete<{ deleted: boolean }>(`/api/events/categories/${id}`)
+  return http.delete<{ deleted: boolean }>(`/events/categories/${id}`)
 }
 
 export function createEventRecord(data: {
@@ -51,19 +51,19 @@ export function createEventRecord(data: {
   payload: Record<string, unknown>
   notes?: string
 }) {
-  return http.post<EventRecord>('/api/events/records', data)
+  return http.post<EventRecord>('/events/records', data)
 }
 
 export function updateEventRecord(id: number, data: Partial<EventRecord>) {
-  return http.put<EventRecord>(`/api/events/records/${id}`, data)
+  return http.put<EventRecord>(`/events/records/${id}`, data)
 }
 
 export function deleteEventRecord(id: number) {
-  return http.delete<{ deleted: boolean }>(`/api/events/records/${id}`)
+  return http.delete<{ deleted: boolean }>(`/events/records/${id}`)
 }
 
 export function getEventRecordContext(id: number, windowDays = 7) {
-  return http.get<EventContext>(`/api/events/records/${id}/context`, { windowDays })
+  return http.get<EventContext>(`/events/records/${id}/context`, { windowDays })
 }
 
 export function createEventRelation(data: {
@@ -72,15 +72,15 @@ export function createEventRelation(data: {
   relationType: EventRelationType
   note?: string
 }) {
-  return http.post<EventRelation>('/api/events/relations', data)
+  return http.post<EventRelation>('/events/relations', data)
 }
 
 export function deleteEventRelation(id: number) {
-  return http.delete<{ deleted: boolean }>(`/api/events/relations/${id}`)
+  return http.delete<{ deleted: boolean }>(`/events/relations/${id}`)
 }
 
 export function getEventsSummary(params: { from: string, to: string, categoryIds?: number[] }) {
-  return http.get<EventSummary>('/api/events/analytics/summary', {
+  return http.get<EventSummary>('/events/analytics/summary', {
     from: params.from,
     to: params.to,
     ...(params.categoryIds?.length ? { categoryIds: params.categoryIds.join(',') } : {}),
@@ -93,7 +93,7 @@ export function getEventsTimeseries(params: {
   from: string
   to: string
 }) {
-  return http.get<EventTimeseries>('/api/events/analytics/timeseries', params)
+  return http.get<EventTimeseries>('/events/analytics/timeseries', params)
 }
 
 export function exportEventsData() {
@@ -102,12 +102,12 @@ export function exportEventsData() {
     exportedAt: string
     categories: EventCategory[]
     records: EventRecord[]
-  }>('/api/events/export')
+  }>('/events/export')
 }
 
 export function importEventsData(data: {
   categories?: EventCategory[]
   records?: EventRecord[]
 }) {
-  return http.post<{ importedCats: number, importedRecs: number }>('/api/events/import', data)
+  return http.post<{ importedCats: number, importedRecs: number }>('/events/import', data)
 }

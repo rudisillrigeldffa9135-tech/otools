@@ -78,7 +78,7 @@ function formatFieldValue(field: EventFieldDefinition, val: unknown): string {
 
     <!-- Table View -->
     <scroll-view v-else-if="layout === 'table'" scroll-x class="border-base w-full border rounded-xl bg-card">
-      <view class="min-w-560px">
+      <view class="min-w-full w-max">
         <view class="border-base bg-page/50 flex border-b px-3 py-2.5 text-11px text-muted font-600">
           <view v-if="!singleCat" class="w-24 shrink-0">
             项目

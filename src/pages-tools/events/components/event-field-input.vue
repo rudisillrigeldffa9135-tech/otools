@@ -58,7 +58,7 @@ function removeCheckItem(id: string) {
   <input
     v-if="field.type === 'text'"
     :value="typeof modelValue === 'string' ? modelValue : ''"
-    class="border-base bg-page w-full border rounded-lg px-3 py-2 text-13px text-main"
+    class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
     :placeholder="field.placeholder || `输入${field.label}`"
     placeholder-class="text-muted"
     @input="(e: any) => emit('update:modelValue', e.detail?.value ?? '')"
@@ -68,7 +68,7 @@ function removeCheckItem(id: string) {
   <textarea
     v-else-if="field.type === 'textarea'"
     :value="typeof modelValue === 'string' ? modelValue : ''"
-    class="border-base bg-page min-h-72px w-full border rounded-lg px-3 py-2 text-13px text-main"
+    class="border-base bg-page box-border min-h-72px w-full border rounded-lg px-3 py-2 text-13px text-main"
     :placeholder="field.placeholder || `输入${field.label}`"
     placeholder-class="text-muted"
     @input="(e: any) => emit('update:modelValue', e.detail?.value ?? '')"
@@ -79,7 +79,7 @@ function removeCheckItem(id: string) {
     <input
       type="digit"
       :value="modelValue !== null && modelValue !== undefined ? String(modelValue) : ''"
-      class="border-base bg-page min-w-0 flex-1 border rounded-lg px-3 py-2 text-13px text-main"
+      class="border-base bg-page box-border min-w-0 flex-1 border rounded-lg px-3 py-2 text-13px text-main"
       :placeholder="field.placeholder || '0'"
       placeholder-class="text-muted"
       @input="(e: any) => {
@@ -98,11 +98,11 @@ function removeCheckItem(id: string) {
     :value="selectedIndex >= 0 ? selectedIndex : 0"
     @change="onSelectChange"
   >
-    <view class="border-base bg-page flex items-center justify-between border rounded-lg px-3 py-2 text-13px">
-      <text :class="selectedIndex >= 0 ? 'text-main' : 'text-muted'">
+    <view class="border-base bg-page box-border flex items-center justify-between border rounded-lg px-3 py-2 text-13px">
+      <text class="truncate" :class="selectedIndex >= 0 ? 'text-main' : 'text-muted'">
         {{ selectedIndex >= 0 ? selectOptions[selectedIndex].label : '请选择...' }}
       </text>
-      <view class="i-carbon-chevron-down text-14px text-muted" />
+      <view class="i-carbon-chevron-down shrink-0 text-14px text-muted" />
     </view>
   </picker>
 

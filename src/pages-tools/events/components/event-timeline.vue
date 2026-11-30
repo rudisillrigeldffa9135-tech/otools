@@ -134,68 +134,72 @@ function laneEvents(catId: number) {
 
     <!-- Swimlane View -->
     <view v-if="mode === 'swimlane'" class="border-base border rounded-xl bg-card p-3 sm:p-4">
-      <view class="border-base mb-2 flex border-b pb-2">
-        <view class="w-28 shrink-0 text-11px text-muted font-600 sm:w-34">
-          记录项目泳道
-        </view>
-        <view class="relative h-4 flex-1">
-          <text
-            v-for="(t, i) in win.ticks"
-            :key="i"
-            class="absolute top-0 text-10px text-muted -translate-x-1/2"
-            :style="{ left: `${t.pct}%` }"
-          >
-            {{ t.label }}
-          </text>
-        </view>
-      </view>
-
-      <view v-if="visibleLanes.length === 0" class="py-10 text-center text-12px text-muted">
-        暂无记录项目
-      </view>
-
-      <view v-else class="space-y-2.5">
-        <view
-          v-for="cat in visibleLanes"
-          :key="cat.id"
-          class="border-base/60 bg-page/50 flex items-center border rounded-lg px-2 py-2"
-        >
-          <view class="w-26 flex shrink-0 items-center gap-1.5 pr-2 sm:w-32">
-            <view :class="cat.icon" class="shrink-0 text-15px" :style="{ color: cat.color }" />
-            <text class="truncate text-12px text-main font-500">{{ cat.name }}</text>
-          </view>
-
-          <view class="border-base/40 relative h-8 flex-1 overflow-hidden border rounded bg-card/60">
-            <view
-              v-for="(t, i) in win.ticks"
-              :key="i"
-              class="bg-base/40 absolute inset-y-0 w-1px"
-              :style="{ left: `${t.pct}%` }"
-            />
-
-            <template v-for="item in laneEvents(cat.id)" :key="item.record.id">
-              <view
-                v-if="item.isRange"
-                class="absolute top-1 h-6 flex cursor-pointer items-center truncate rounded px-1.5 text-10px text-white font-500"
-                :style="{
-                  left: `${item.leftPct}%`,
-                  width: `${item.widthPct}%`,
-                  backgroundColor: cat.color,
-                }"
-                @click="emit('select', item.record.id)"
+      <scroll-view scroll-x class="w-full">
+        <view class="min-w-460px">
+          <view class="border-base mb-2 flex border-b pb-2">
+            <view class="w-28 shrink-0 text-11px text-muted font-600 sm:w-34">
+              记录项目泳道
+            </view>
+            <view class="relative mx-2 h-4 flex-1">
+              <text
+                v-for="(t, i) in win.ticks"
+                :key="i"
+                class="absolute top-0 whitespace-nowrap text-10px text-muted -translate-x-1/2"
+                :style="{ left: `${t.pct}%` }"
               >
-                <text class="truncate">{{ item.record.title }}</text>
+                {{ t.label }}
+              </text>
+            </view>
+          </view>
+
+          <view v-if="visibleLanes.length === 0" class="py-10 text-center text-12px text-muted">
+            暂无记录项目
+          </view>
+
+          <view v-else class="space-y-2.5">
+            <view
+              v-for="cat in visibleLanes"
+              :key="cat.id"
+              class="border-base/60 bg-page/50 flex items-center border rounded-lg px-2 py-2"
+            >
+              <view class="w-26 flex shrink-0 items-center gap-1.5 pr-2 sm:w-32">
+                <view :class="cat.icon" class="shrink-0 text-15px" :style="{ color: cat.color }" />
+                <text class="truncate text-12px text-main font-500">{{ cat.name }}</text>
               </view>
-              <view
-                v-else
-                class="absolute top-1/2 z-10 h-3.5 w-3.5 cursor-pointer border-2 border-card rounded-full -translate-x-1/2 -translate-y-1/2"
-                :style="{ left: `${item.leftPct}%`, backgroundColor: cat.color }"
-                @click="emit('select', item.record.id)"
-              />
-            </template>
+
+              <view class="border-base/40 relative mx-2 h-8 flex-1 overflow-hidden border rounded bg-card/60">
+                <view
+                  v-for="(t, i) in win.ticks"
+                  :key="i"
+                  class="bg-base/40 absolute inset-y-0 w-1px"
+                  :style="{ left: `${t.pct}%` }"
+                />
+
+                <template v-for="item in laneEvents(cat.id)" :key="item.record.id">
+                  <view
+                    v-if="item.isRange"
+                    class="absolute top-1 h-6 flex cursor-pointer items-center truncate rounded px-1.5 text-10px text-white font-500"
+                    :style="{
+                      left: `${item.leftPct}%`,
+                      width: `${item.widthPct}%`,
+                      backgroundColor: cat.color,
+                    }"
+                    @click="emit('select', item.record.id)"
+                  >
+                    <text class="truncate">{{ item.record.title }}</text>
+                  </view>
+                  <view
+                    v-else
+                    class="absolute top-1/2 z-10 h-3.5 w-3.5 cursor-pointer border-2 border-card rounded-full -translate-x-1/2 -translate-y-1/2"
+                    :style="{ left: `${item.leftPct}%`, backgroundColor: cat.color }"
+                    @click="emit('select', item.record.id)"
+                  />
+                </template>
+              </view>
+            </view>
           </view>
         </view>
-      </view>
+      </scroll-view>
     </view>
 
     <!-- Chronological Feed -->

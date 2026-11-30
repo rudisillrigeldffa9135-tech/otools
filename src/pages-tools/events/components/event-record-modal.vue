@@ -134,29 +134,35 @@ async function handleSave() {
 </script>
 
 <template>
-  <view v-if="visible" class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3">
-    <view class="border-base max-h-90vh max-w-620px w-full flex flex-col border rounded-xl bg-card shadow-2xl">
+  <wd-popup
+    :model-value="visible"
+    position="center"
+    :z-index="1100"
+    custom-style="width: min(94vw, 620px); border-radius: 16px; overflow: hidden;"
+    @close="emit('close')"
+  >
+    <view class="ot-ev-modal bg-card text-main">
       <!-- Header -->
-      <view class="border-base flex items-center justify-between border-b px-4 py-3">
-        <view class="flex items-center gap-2">
+      <view class="border-base flex shrink-0 items-center justify-between border-b px-4 py-3">
+        <view class="min-w-0 flex items-center gap-2">
           <view
             v-if="activeCategory"
             :class="activeCategory.icon"
-            class="text-18px"
+            class="shrink-0 text-18px"
             :style="{ color: activeCategory.color }"
           />
-          <text class="text-15px text-main font-600">
+          <text class="truncate text-15px text-main font-600">
             {{ editingRecord ? '编辑事件记录' : '新增事件记录' }}
           </text>
         </view>
-        <view class="i-carbon-close cursor-pointer text-18px text-muted hover:text-main" @click="emit('close')" />
+        <view class="i-carbon-close shrink-0 cursor-pointer p-1 text-18px text-muted hover:text-main" @click="emit('close')" />
       </view>
 
       <!-- Body -->
-      <scroll-view scroll-y class="flex-1 p-4">
-        <view class="space-y-4">
+      <scroll-view scroll-y class="ot-ev-modal__scroll">
+        <view class="box-border p-4 space-y-4">
           <view class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <view>
+            <view class="min-w-0">
               <text class="mb-1 block text-12px text-muted">记录项目 *</text>
               <picker
                 mode="selector"
@@ -164,17 +170,17 @@ async function handleSave() {
                 :value="Math.max(0, categories.findIndex(c => c.id === categoryId))"
                 @change="onCategoryPick"
               >
-                <view class="border-base bg-page flex items-center justify-between border rounded-lg px-3 py-2 text-13px text-main">
+                <view class="border-base bg-page box-border flex items-center justify-between border rounded-lg px-3 py-2 text-13px text-main">
                   <text class="truncate">{{ activeCategory?.name || '选择项目' }}</text>
-                  <view class="i-carbon-chevron-down text-14px text-muted" />
+                  <view class="i-carbon-chevron-down shrink-0 text-14px text-muted" />
                 </view>
               </picker>
             </view>
-            <view class="sm:col-span-2">
+            <view class="min-w-0 sm:col-span-2">
               <text class="mb-1 block text-12px text-muted">事件标题 *</text>
               <input
                 v-model="title"
-                class="border-base bg-page w-full border rounded-lg px-3 py-2 text-13px text-main"
+                class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
                 placeholder="如：晨起测血压 / 云南五日游"
               >
             </view>
@@ -229,19 +235,19 @@ async function handleSave() {
 
           <!-- Location & Tags -->
           <view class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <view>
+            <view class="min-w-0">
               <text class="mb-1 block text-12px text-muted">地点（可选）</text>
               <input
                 v-model="location"
-                class="border-base bg-page w-full border rounded-lg px-3 py-2 text-13px text-main"
+                class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
                 placeholder="如：家中 / 协和医院 / 杭州"
               >
             </view>
-            <view>
+            <view class="min-w-0">
               <text class="mb-1 block text-12px text-muted">标签（逗号分隔）</text>
               <input
                 v-model="tagsInput"
-                class="border-base bg-page w-full border rounded-lg px-3 py-2 text-13px text-main"
+                class="border-base bg-page box-border w-full border rounded-lg px-3 py-2 text-13px text-main"
                 placeholder="如：医保, 复查, 重要"
               >
             </view>
@@ -256,6 +262,7 @@ async function handleSave() {
               <view
                 v-for="field in activeCategory.fieldsSchema"
                 :key="field.key"
+                class="min-w-0"
                 :class="(field.type === 'textarea' || field.type === 'checklist' || field.type === 'multi_select') ? 'sm:col-span-2' : ''"
               >
                 <text class="mb-1 block text-12px text-muted">
@@ -274,7 +281,7 @@ async function handleSave() {
             <text class="mb-1 block text-12px text-muted">补充备注 / 复盘总结</text>
             <textarea
               v-model="notes"
-              class="border-base bg-page min-h-72px w-full border rounded-lg px-3 py-2 text-13px text-main"
+              class="border-base bg-page box-border min-h-72px w-full border rounded-lg px-3 py-2 text-13px text-main"
               placeholder="记录更多上下文、感受或注意事项..."
             />
           </view>
@@ -282,7 +289,7 @@ async function handleSave() {
       </scroll-view>
 
       <!-- Footer -->
-      <view class="border-base flex items-center justify-end gap-2 border-t px-4 py-3">
+      <view class="border-base flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3 pb-safe">
         <view class="border-base cursor-pointer border rounded-lg px-4 py-1.5 text-12px text-main" @click="emit('close')">
           取消
         </view>
@@ -295,5 +302,22 @@ async function handleSave() {
         </view>
       </view>
     </view>
-  </view>
+  </wd-popup>
 </template>
+
+<style lang="scss" scoped>
+.ot-ev-modal {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 88vh;
+  box-sizing: border-box;
+}
+
+.ot-ev-modal__scroll {
+  width: 100%;
+  max-height: calc(88vh - 112px);
+  min-height: 0;
+  box-sizing: border-box;
+}
+</style>

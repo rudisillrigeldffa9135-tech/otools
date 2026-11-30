@@ -152,10 +152,16 @@ async function removeRelation(relId: number) {
 </script>
 
 <template>
-  <view v-if="recordId && record" class="fixed inset-0 z-40 flex justify-end bg-black/45">
-    <view class="border-base h-full max-w-440px w-full flex flex-col border-l bg-card shadow-2xl">
+  <wd-popup
+    :model-value="Boolean(recordId && record)"
+    position="right"
+    :z-index="1050"
+    custom-style="width: min(92vw, 440px); height: 100vh; overflow: hidden;"
+    @close="emit('close')"
+  >
+    <view v-if="record" class="ot-ev-drawer border-base h-full w-full flex flex-col border-l bg-card text-main">
       <!-- Header -->
-      <view class="border-base flex items-center justify-between border-b px-4 py-3">
+      <view class="border-base flex shrink-0 items-center justify-between border-b px-4 py-3">
         <view class="min-w-0 flex items-center gap-2">
           <view
             v-if="category"
@@ -170,15 +176,15 @@ async function removeRelation(relId: number) {
           </view>
         </view>
         <view class="flex shrink-0 items-center gap-2">
-          <view class="i-carbon-edit cursor-pointer text-16px text-muted hover:text-main" @click="emit('edit', record)" />
-          <view class="i-carbon-trash-can cursor-pointer text-16px text-muted hover:text-red-500" @click="handleDelete" />
-          <view class="i-carbon-close cursor-pointer text-18px text-muted hover:text-main" @click="emit('close')" />
+          <view class="i-carbon-edit cursor-pointer p-1 text-16px text-muted hover:text-main" @click="emit('edit', record)" />
+          <view class="i-carbon-trash-can cursor-pointer p-1 text-16px text-muted hover:text-red-500" @click="handleDelete" />
+          <view class="i-carbon-close cursor-pointer p-1 text-18px text-muted hover:text-main" @click="emit('close')" />
         </view>
       </view>
 
       <!-- Body -->
-      <scroll-view scroll-y class="flex-1 p-4">
-        <view class="space-y-4">
+      <scroll-view scroll-y class="ot-ev-drawer__scroll">
+        <view class="box-border p-4 pb-safe space-y-4">
           <view class="border-base bg-page/60 border rounded-lg p-3 text-12px space-y-1.5">
             <view class="flex items-center justify-between">
               <text class="text-main">
@@ -267,7 +273,7 @@ async function removeRelation(relId: number) {
               </picker>
               <input
                 v-model="relNote"
-                class="border-base w-full border rounded bg-card px-2 py-1.5 text-12px text-main"
+                class="border-base box-border w-full border rounded bg-card px-2 py-1.5 text-12px text-main"
                 placeholder="关联说明(可选)"
               >
               <view class="flex justify-end gap-2">
@@ -288,7 +294,7 @@ async function removeRelation(relId: number) {
                     {{ RELATION_OPTIONS.find(o => o.value === item.relation.relationType)?.label }} · {{ item.relatedRecord.startDate }}
                   </text>
                 </view>
-                <view class="i-carbon-close ml-2 cursor-pointer text-14px text-muted hover:text-red-500" @click="removeRelation(item.relation.id)" />
+                <view class="i-carbon-close ml-2 shrink-0 cursor-pointer text-14px text-muted hover:text-red-500" @click="removeRelation(item.relation.id)" />
               </view>
             </view>
             <text v-else class="block text-11px text-muted">暂无显式关联事件</text>
@@ -321,5 +327,18 @@ async function removeRelation(relId: number) {
         </view>
       </scroll-view>
     </view>
-  </view>
+  </wd-popup>
 </template>
+
+<style lang="scss" scoped>
+.ot-ev-drawer {
+  box-sizing: border-box;
+}
+
+.ot-ev-drawer__scroll {
+  width: 100%;
+  height: calc(100vh - 57px);
+  min-height: 0;
+  box-sizing: border-box;
+}
+</style>
