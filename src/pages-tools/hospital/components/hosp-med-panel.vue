@@ -141,21 +141,18 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
 
 <template>
   <view class="space-y-3">
-    <view class="flex items-center justify-between border border-line rounded-xl bg-card p-3.5">
+    <view class="flex items-center justify-between border border-line rounded-14px bg-card p-4">
       <view>
-        <text class="block text-13px text-main font-600">住院用药医嘱</text>
+        <text class="block text-14px text-main font-600">住院用药医嘱</text>
         <text class="text-11px text-muted">区分长期/临时医嘱，支持每日用药或输液执行打卡</text>
       </view>
-      <view
-        class="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-12px text-white font-500"
-        @click="openNewMed"
-      >
+      <view class="ot-btn-primary" @click="openNewMed">
         <view class="i-carbon-add text-15px" />
         <text>添加医嘱</text>
       </view>
     </view>
 
-    <view v-if="medications.length === 0" class="border border-line rounded-xl border-dashed bg-card/50 py-10 text-center text-12px text-muted">
+    <view v-if="medications.length === 0" class="border border-line rounded-14px border-dashed bg-card py-10 text-center text-12px text-muted">
       暂无用药医嘱，点击右上角添加
     </view>
 
@@ -163,19 +160,21 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
       <view
         v-for="m in activeMeds"
         :key="m.id"
-        class="border border-line rounded-xl bg-card p-3.5 space-y-2"
+        class="border border-line rounded-14px bg-card p-4 space-y-2.5"
       >
         <view class="flex items-start justify-between gap-2">
           <view class="min-w-0 flex-1">
             <view class="flex flex-wrap items-center gap-1.5">
               <text
-                class="rounded px-1.5 py-0.5 text-10px font-600"
-                :class="m.orderType === 'long' ? 'bg-primary/15 text-primary' : 'bg-amber-500/15 text-amber-500'"
+                class="rounded-md px-1.5 py-0.5 text-10px font-600"
+                :style="m.orderType === 'long'
+                  ? { background: 'rgba(79, 110, 247, 0.12)', color: 'var(--wot-color-theme, #4f6ef7)' }
+                  : { background: 'rgba(245, 158, 11, 0.14)', color: '#d97706' }"
               >
                 {{ m.orderType === 'long' ? '长期' : '临时' }}
               </text>
               <text class="text-14px text-main font-600">{{ m.name }}</text>
-              <text v-if="m.dose" class="text-12px text-muted">{{ m.dose }}</text>
+              <text v-if="m.dose" class="text-12px text-sub">{{ m.dose }}</text>
             </view>
             <text class="mt-1 block text-11px text-muted">
               {{ MED_ROUTE_OPTIONS.find(r => r.value === m.route)?.label }} · {{ m.frequency || '-' }}
@@ -185,7 +184,8 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
 
           <view class="flex shrink-0 items-center gap-1.5">
             <view
-              class="cursor-pointer rounded-lg bg-emerald-500/15 px-2.5 py-1 text-11px text-emerald-500 font-600"
+              class="cursor-pointer rounded-8px px-2.5 py-1 text-11px font-600"
+              style="background: rgba(16, 185, 129, 0.14); color: #059669;"
               @click="checkInMed(m)"
             >
               + 打卡 ({{ todayLogsCount(m.id) }})
@@ -323,7 +323,7 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
           <view class="cursor-pointer border border-line rounded-10px px-4 py-1.5 text-12px text-main" @click="showModal = false">
             取消
           </view>
-          <view class="cursor-pointer rounded-10px bg-primary px-4 py-1.5 text-12px text-white font-500" :class="{ 'opacity-50': saving }" @click="handleSaveMed">
+          <view class="ot-btn-primary px-4! py-1.5!" :class="{ 'opacity-50': saving }" @click="handleSaveMed">
             {{ saving ? '保存中...' : '保存' }}
           </view>
         </view>
@@ -382,5 +382,20 @@ const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
   color: var(--ot-text);
   background: var(--ot-fill);
   border: 1px solid var(--ot-border);
+}
+
+.ot-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--wot-color-theme, #4f6ef7);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 </style>

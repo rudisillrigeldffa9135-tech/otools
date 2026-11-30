@@ -4,6 +4,8 @@ import {
   buildHospitalMarkdown,
   calcHospitalDays,
   calcPostOpDays,
+  extractLabTrends,
+  inferLabFlag,
   resolveIoWindow,
   summarizeExpenses,
   summarizeIoEntries,
@@ -83,5 +85,52 @@ describe('hospital calc', () => {
     expect(md).toContain('共 6 天，术后第 3 天')
     expect(md).toContain('头孢呋辛钠')
     expect(md).toContain('切口干燥，可逐步流食')
+  })
+
+  it('infers lab flags and extracts cross-date lab trends', () => {
+    expect(inferLabFlag('12.5', '3.5~9.5')).toBe('high')
+    expect(inferLabFlag('95', '115~175')).toBe('low')
+    expect(inferLabFlag('6.2', '3.5~9.5')).toBe('normal')
+    expect(inferLabFlag('0.2', '<0.05')).toBe('high')
+
+    const entries: HospitalEntry[] = [
+      {
+        id: 1,
+        admissionId: 1,
+        entryType: 'lab',
+        recordedAt: 1700000000,
+        payload: {
+          itemName: '血常规+CRP',
+          summary: '白细胞偏高',
+          items: [
+            { key: 'wbc', name: '白细胞 WBC', value: '14.2', unit: '×10⁹/L', refRange: '3.5~9.5', flag: 'high' },
+            { key: 'crp', name: 'CRP', value: '45', unit: 'mg/L', refRange: '0~10', flag: 'high' },
+          ],
+        },
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      {
+        id: 2,
+        admissionId: 1,
+        entryType: 'lab',
+        recordedAt: 1700100000,
+        payload: {
+          itemName: '复查血常规',
+          summary: '明显下降',
+          items: [
+            { key: 'wbc', name: '白细胞 WBC', value: '8.1', unit: '×10⁹/L', refRange: '3.5~9.5', flag: 'normal' },
+          ],
+        },
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ]
+
+    const trends = extractLabTrends(entries)
+    const wbc = trends.find(t => t.key === 'wbc')
+    expect(wbc?.points.length).toBe(2)
+    expect(wbc?.points[0].value).toBe(14.2)
+    expect(wbc?.points[1].value).toBe(8.1)
   })
 })

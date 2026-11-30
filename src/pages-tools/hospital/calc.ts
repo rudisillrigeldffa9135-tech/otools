@@ -4,6 +4,8 @@ import type {
   HospitalEntry,
   HospitalMedication,
   IoEntryPayload,
+  LabEntryPayload,
+  LabFlag,
   VitalEntryPayload,
 } from './types'
 import { ENTRY_TYPE_META, MED_ROUTE_OPTIONS } from './presets'
@@ -178,6 +180,67 @@ export function formatYuan(cents: number): string {
   return (cents / 100).toFixed(2)
 }
 
+/** 根据参考范围（支持 `a~b`、`<b`、`>a`）自动判断异常箭头 */
+export function inferLabFlag(valueStr: string, refRange: string): LabFlag {
+  const num = Number(String(valueStr).trim())
+  if (!Number.isFinite(num) || !refRange)
+    return 'normal'
+  const rangeMatch = refRange.match(/(-?\d+(?:\.\d+)?)\s*[~\-–]\s*(-?\d+(?:\.\d+)?)/)
+  if (rangeMatch) {
+    const low = Number(rangeMatch[1])
+    const high = Number(rangeMatch[2])
+    if (num < low)
+      return 'low'
+    if (num > high)
+      return 'high'
+    return 'normal'
+  }
+  const ltMatch = refRange.match(/<\s*(-?\d+(?:\.\d+)?)/)
+  if (ltMatch && num >= Number(ltMatch[1]))
+    return 'high'
+  const gtMatch = refRange.match(/>\s*(-?\d+(?:\.\d+)?)/)
+  if (gtMatch && num <= Number(gtMatch[1]))
+    return 'low'
+  return 'normal'
+}
+
+export interface LabTrendMetric {
+  key: string
+  name: string
+  unit: string
+  points: Array<{ entryId: number, recordedAt: number, value: number, raw: string, flag: LabFlag }>
+}
+
+/** 提取结构化血象/检验指标跨日期趋势 */
+export function extractLabTrends(entries: HospitalEntry[]): LabTrendMetric[] {
+  const map = new Map<string, LabTrendMetric>()
+  const labs = entries
+    .filter((e): e is HospitalEntry<'lab'> => e.entryType === 'lab')
+    .sort((a, b) => a.recordedAt - b.recordedAt || a.id - b.id)
+
+  for (const e of labs) {
+    const p = e.payload as LabEntryPayload
+    for (const item of p.items || []) {
+      const num = Number(String(item.value).trim())
+      if (!item.value || !Number.isFinite(num))
+        continue
+      let bucket = map.get(item.key)
+      if (!bucket) {
+        bucket = { key: item.key, name: item.name, unit: item.unit, points: [] }
+        map.set(item.key, bucket)
+      }
+      bucket.points.push({
+        entryId: e.id,
+        recordedAt: e.recordedAt,
+        value: num,
+        raw: item.value,
+        flag: item.flag || 'normal',
+      })
+    }
+  }
+  return Array.from(map.values())
+}
+
 export function buildHospitalMarkdown(
   adm: HospitalAdmission,
   entries: HospitalEntry[],
@@ -187,6 +250,7 @@ export function buildHospitalMarkdown(
   const days = calcHospitalDays(adm.admitDate, adm.dischargeDate, refDate)
   const postOp = calcPostOpDays(adm.surgeryDate, refDate)
   const exp = summarizeExpenses(entries)
+  const totalPhotos = entries.reduce((acc, e) => acc + ((e.payload as any)?.attachments?.length || 0), 0)
 
   const lines: string[] = [
     `# 住院记录摘要：${adm.patientName || '就诊人'}`,
@@ -197,6 +261,7 @@ export function buildHospitalMarkdown(
     ...(adm.diagnosis ? [`- **入院诊断**：${adm.diagnosis}`] : []),
     ...(adm.doctor ? [`- **主治医生**：${adm.doctor}`] : []),
     `- **费用概览**：预交押金 ¥${formatYuan(exp.depositCents)} ｜ 累计费用 ¥${formatYuan(exp.chargeCents)} ｜ 押金结余 ¥${formatYuan(exp.balanceCents)}`,
+    ...(totalPhotos > 0 ? [`- **拍照附件**：共归档 ${totalPhotos} 张`] : []),
     '',
   ]
 
@@ -215,7 +280,7 @@ export function buildHospitalMarkdown(
     .sort((a, b) => b.recordedAt - a.recordedAt)
 
   if (keyLogs.length > 0) {
-    lines.push('## 查房 / 谈话 / 护理 / 检查纪要')
+    lines.push('## 查房 / 谈话 / 护理 / 检验纪要')
     for (const item of keyLogs) {
       const meta = ENTRY_TYPE_META[item.entryType]
       const ts = formatYmdHm(item.recordedAt)
@@ -228,8 +293,15 @@ export function buildHospitalMarkdown(
         lines.push(`- **${ts} [${meta.label}]** ${p.topic}（${p.speaker || '医生'}）：${p.keyPoints}`)
       }
       else if (item.entryType === 'lab') {
-        const p = item.payload as any
-        lines.push(`- **${ts} [${meta.label}]** ${p.itemName}：${p.summary}`)
+        const p = item.payload as LabEntryPayload
+        const itemsText = (p.items || [])
+          .filter(it => it.value)
+          .map((it) => {
+            const arrow = it.flag === 'high' ? '↑' : it.flag === 'low' ? '↓' : ''
+            return `${it.name} ${it.value}${it.unit}${arrow}`
+          })
+          .join('；')
+        lines.push(`- **${ts} [${meta.label}]** ${p.itemName}：${p.summary}${itemsText ? `（${itemsText}）` : ''}`)
       }
       else if (item.entryType === 'nursing') {
         const p = item.payload as any

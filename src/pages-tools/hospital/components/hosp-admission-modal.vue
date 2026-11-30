@@ -253,7 +253,7 @@ async function handleSave() {
           取消
         </view>
         <view
-          class="cursor-pointer rounded-10px bg-primary px-4 py-1.5 text-12px text-white font-500"
+          class="ot-btn-primary px-4! py-1.5!"
           :class="{ 'opacity-50': saving }"
           @click="handleSave"
         >
@@ -314,5 +314,20 @@ async function handleSave() {
   color: var(--ot-text);
   background: var(--ot-fill);
   border: 1px solid var(--ot-border);
+}
+
+.ot-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--wot-color-theme, #4f6ef7);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 </style>

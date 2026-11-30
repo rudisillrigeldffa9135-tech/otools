@@ -1,9 +1,10 @@
 <script lang="ts" setup>
 import type { ExpenseEntryPayload, HospitalAdmission, HospitalEntry, HospitalMedication } from '../types'
-import { deleteHospitalEntry } from '@/api/hospital'
+import { deleteHospitalEntry, purgeAdmissionImages } from '@/api/hospital'
 import { copyText, toast } from '@/utils/common'
 import { buildHospitalMarkdown, formatDateTime, formatYuan, summarizeExpenses } from '../calc'
 import { EXPENSE_KIND_OPTIONS } from '../presets'
+import HospPhotoStrip from './hosp-photo-strip.vue'
 
 const props = defineProps<{
   admission: HospitalAdmission
@@ -14,6 +15,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   addExpense: []
   edit: [entry: HospitalEntry]
+  copy: [entry: HospitalEntry]
   changed: []
 }>()
 
@@ -27,6 +29,7 @@ const expenseEntries = computed(() =>
 )
 
 const summary = computed(() => summarizeExpenses(props.entries))
+const totalPhotoCount = computed(() => props.entries.reduce((acc, e) => acc + ((e.payload as any)?.attachments?.length || 0), 0))
 
 function openSummary() {
   mdContent.value = buildHospitalMarkdown(props.admission, props.entries, props.medications)
@@ -35,6 +38,20 @@ function openSummary() {
 
 function handleCopyMd() {
   copyText(mdContent.value)
+}
+
+function handlePurgePhotos() {
+  uni.showModal({
+    title: '清理本周期照片释放 R2',
+    content: `确定清理本住院周期的全部 ${totalPhotoCount.value} 张照片附件吗？（文字、数值与检验指标均会保留）`,
+    success: async (res) => {
+      if (!res.confirm)
+        return
+      const r = await purgeAdmissionImages(props.admission.id)
+      toast(`已清理 ${r.purged} 张照片`)
+      emit('changed')
+    },
+  })
 }
 
 function handleDelete(id: number) {
@@ -55,21 +72,25 @@ function handleDelete(id: number) {
 <template>
   <view class="space-y-3">
     <!-- Balance Summary -->
-    <view class="border border-line rounded-xl bg-card p-3.5 space-y-3">
+    <view class="border border-line rounded-14px bg-card p-4 space-y-3">
       <view class="flex flex-wrap items-center justify-between gap-2">
-        <text class="text-13px text-main font-600">住院费用与押金台账</text>
-        <view class="flex items-center gap-2">
+        <text class="text-14px text-main font-600">住院费用与押金台账</text>
+        <view class="flex flex-wrap items-center gap-2">
           <view
-            class="flex cursor-pointer items-center gap-1 border border-line rounded-lg bg-fill px-2.5 py-1.5 text-12px text-main"
+            v-if="totalPhotoCount > 0"
+            class="cursor-pointer border border-line rounded-10px bg-fill px-2.5 py-1.5 text-11px text-muted hover:text-red-500"
+            @click="handlePurgePhotos"
+          >
+            清理照片 ({{ totalPhotoCount }})
+          </view>
+          <view
+            class="flex cursor-pointer items-center gap-1 border border-line rounded-10px bg-fill px-2.5 py-1.5 text-12px text-main"
             @click="openSummary"
           >
             <view class="i-carbon-document-export text-14px text-primary" />
             <text>生成病历小结</text>
           </view>
-          <view
-            class="flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-12px text-white font-500"
-            @click="emit('addExpense')"
-          >
+          <view class="ot-btn-primary" @click="emit('addExpense')">
             <view class="i-carbon-add text-15px" />
             <text>记一笔</text>
           </view>
@@ -77,19 +98,19 @@ function handleDelete(id: number) {
       </view>
 
       <view class="grid grid-cols-3 gap-2.5">
-        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
+        <view class="rounded-10px bg-fill p-3">
           <text class="block text-11px text-muted">预交押金</text>
           <text class="mt-0.5 block text-16px text-main font-700">¥{{ formatYuan(summary.depositCents) }}</text>
         </view>
-        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
+        <view class="rounded-10px bg-fill p-3">
           <text class="block text-11px text-muted">累计费用</text>
-          <text class="mt-0.5 block text-16px text-amber-500 font-700">¥{{ formatYuan(summary.chargeCents) }}</text>
+          <text class="mt-0.5 block text-16px font-700" style="color: #f59e0b;">¥{{ formatYuan(summary.chargeCents) }}</text>
         </view>
-        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
+        <view class="rounded-10px bg-fill p-3">
           <text class="block text-11px text-muted">押金结余</text>
           <text
             class="mt-0.5 block text-16px font-700"
-            :class="summary.balanceCents >= 0 ? 'text-emerald-500' : 'text-rose-500'"
+            :style="{ color: summary.balanceCents >= 0 ? '#10b981' : '#ef4444' }"
           >
             ¥{{ formatYuan(summary.balanceCents) }}
           </text>
@@ -98,7 +119,7 @@ function handleDelete(id: number) {
     </view>
 
     <!-- List -->
-    <view class="border border-line rounded-xl bg-card p-3.5 space-y-2">
+    <view class="border border-line rounded-14px bg-card p-4 space-y-2">
       <text class="block text-12px text-muted font-600">费用明细 ({{ expenseEntries.length }})</text>
       <view v-if="expenseEntries.length === 0" class="py-8 text-center text-12px text-muted">
         暂无押金或费用记录
@@ -106,28 +127,35 @@ function handleDelete(id: number) {
       <view
         v-for="item in expenseEntries"
         :key="item.id"
-        class="flex items-center justify-between gap-2 border border-line/60 rounded-lg bg-fill/50 px-3 py-2 text-12px"
+        class="rounded-10px bg-fill px-3 py-2.5 text-12px space-y-1.5"
       >
-        <view class="min-w-0 flex-1 cursor-pointer" @click="emit('edit', item)">
-          <view class="flex items-center gap-1.5">
-            <text class="rounded bg-primary/15 px-1.5 py-0.5 text-10px text-primary font-500">
-              {{ EXPENSE_KIND_OPTIONS.find(k => k.value === (item.payload as ExpenseEntryPayload).kind)?.label }}
+        <view class="flex items-center justify-between gap-2">
+          <view class="min-w-0 flex flex-1 cursor-pointer" @click="emit('edit', item)">
+            <view class="flex items-center gap-1.5">
+              <text
+                class="rounded-md px-1.5 py-0.5 text-10px font-600"
+                style="background: rgba(79, 110, 247, 0.12); color: var(--wot-color-theme, #4f6ef7);"
+              >
+                {{ EXPENSE_KIND_OPTIONS.find(k => k.value === (item.payload as ExpenseEntryPayload).kind)?.label }}
+              </text>
+              <text class="text-main font-500">{{ (item.payload as ExpenseEntryPayload).category }}</text>
+            </view>
+            <text class="mt-0.5 block text-10px text-muted">
+              {{ formatDateTime(item.recordedAt) }}{{ (item.payload as ExpenseEntryPayload).note ? ` · ${(item.payload as ExpenseEntryPayload).note}` : '' }}
             </text>
-            <text class="text-main font-500">{{ (item.payload as ExpenseEntryPayload).category }}</text>
           </view>
-          <text class="mt-0.5 block text-10px text-muted">
-            {{ formatDateTime(item.recordedAt) }}{{ (item.payload as ExpenseEntryPayload).note ? ` · ${(item.payload as ExpenseEntryPayload).note}` : '' }}
-          </text>
+          <view class="flex shrink-0 items-center gap-2.5">
+            <text
+              class="text-13px font-600"
+              :style="{ color: (item.payload as ExpenseEntryPayload).kind === 'charge' ? '#d97706' : '#059669' }"
+            >
+              {{ (item.payload as ExpenseEntryPayload).kind === 'charge' ? '-' : '+' }}¥{{ formatYuan((item.payload as ExpenseEntryPayload).amountCents) }}
+            </text>
+            <text class="cursor-pointer text-11px text-muted hover:text-primary" @click="emit('copy', item)">复用</text>
+            <view class="i-carbon-trash-can cursor-pointer text-14px text-muted hover:text-red-500" @click="handleDelete(item.id)" />
+          </view>
         </view>
-        <view class="flex shrink-0 items-center gap-2.5">
-          <text
-            class="text-13px font-600"
-            :class="(item.payload as ExpenseEntryPayload).kind === 'charge' ? 'text-amber-500' : 'text-emerald-500'"
-          >
-            {{ (item.payload as ExpenseEntryPayload).kind === 'charge' ? '-' : '+' }}¥{{ formatYuan((item.payload as ExpenseEntryPayload).amountCents) }}
-          </text>
-          <view class="i-carbon-trash-can cursor-pointer text-14px text-muted hover:text-red-500" @click="handleDelete(item.id)" />
-        </view>
+        <HospPhotoStrip :attachments="(item.payload as ExpenseEntryPayload).attachments" />
       </view>
     </view>
 
@@ -140,22 +168,22 @@ function handleDelete(id: number) {
       @close="showMdModal = false"
     >
       <view class="ot-hosp-modal bg-card text-main">
-        <view class="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
+        <view class="flex shrink-0 items-center justify-between border-b border-line px-4 py-3.5">
           <text class="text-15px text-main font-600">阶段 / 出院病历摘要 (Markdown)</text>
           <view class="i-carbon-close cursor-pointer p-1 text-18px text-muted hover:text-main" @click="showMdModal = false" />
         </view>
         <scroll-view scroll-y class="ot-hosp-modal__scroll">
           <view class="box-border p-4">
-            <text class="block whitespace-pre-wrap border border-line rounded-lg bg-fill p-3 text-12px text-main leading-relaxed font-mono">
+            <text class="block whitespace-pre-wrap border border-line rounded-10px bg-fill p-3 text-12px text-main leading-relaxed font-mono">
               {{ mdContent }}
             </text>
           </view>
         </scroll-view>
         <view class="flex shrink-0 items-center justify-end gap-2 border-t border-line px-4 py-3 pb-safe">
-          <view class="cursor-pointer border border-line rounded-lg px-4 py-1.5 text-12px text-main" @click="showMdModal = false">
+          <view class="cursor-pointer border border-line rounded-10px px-4 py-1.5 text-12px text-main" @click="showMdModal = false">
             关闭
           </view>
-          <view class="cursor-pointer rounded-lg bg-primary px-4 py-1.5 text-12px text-white font-500" @click="handleCopyMd">
+          <view class="ot-btn-primary px-4! py-1.5!" @click="handleCopyMd">
             复制全文
           </view>
         </view>
@@ -175,8 +203,23 @@ function handleDelete(id: number) {
 
 .ot-hosp-modal__scroll {
   width: 100%;
-  max-height: calc(88vh - 112px);
+  max-height: calc(88vh - 116px);
   min-height: 0;
   box-sizing: border-box;
+}
+
+.ot-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--wot-color-theme, #4f6ef7);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 </style>

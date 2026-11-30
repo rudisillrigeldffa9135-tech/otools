@@ -3,24 +3,45 @@ import type {
   EntryType,
   ExpenseEntryPayload,
   ExpenseKind,
+  HospitalAttachment,
   HospitalEntry,
+  HospitalPreset,
   IoDirection,
   IoEntryPayload,
   LabEntryPayload,
+  LabFlag,
+  LabMetricItem,
   NursingEntryPayload,
   RoundEntryPayload,
   TalkEntryPayload,
   VitalEntryPayload,
 } from '../types'
-import { createHospitalEntry, updateHospitalEntry } from '@/api/hospital'
+import {
+  createHospitalEntry,
+  createHospitalPreset,
+  deleteHospitalImage,
+  deleteHospitalPreset,
+  updateHospitalEntry,
+  uploadHospitalImage,
+} from '@/api/hospital'
 import { toast } from '@/utils/common'
-import { todayYmd } from '../calc'
+import { inferLabFlag, todayYmd } from '../calc'
+import {
+  // #ifdef H5
+  compressImageFileH5,
+  // #endif
+  // #ifndef H5
+  compressImagePathNative,
+  formatBytes,
+  // #endif
+} from '../image-compress'
 import {
   ENTRY_TYPE_META,
   EXPENSE_CATEGORIES,
   EXPENSE_KIND_OPTIONS,
   IO_IN_CATEGORIES,
   IO_OUT_CATEGORIES,
+  LAB_PANEL_TEMPLATES,
   NURSING_CATEGORIES,
 } from '../presets'
 
@@ -30,17 +51,32 @@ const props = defineProps<{
   initialType?: EntryType
   initialDirection?: IoDirection
   editingEntry?: HospitalEntry | null
+  copyFromEntry?: HospitalEntry | null
+  presets?: HospitalPreset[]
 }>()
 
 const emit = defineEmits<{
   close: []
   saved: []
+  presetChanged: []
 }>()
+
+const DRAFT_KEY = 'ot-hosp-record-draft'
 
 const entryType = ref<EntryType>('io')
 const recDate = ref(todayYmd())
 const recTime = ref('08:00')
 const saving = ref(false)
+
+// Preset saving UI
+const showSavePreset = ref(false)
+const presetName = ref('')
+const savingPreset = ref(false)
+
+// Attachments
+const attachments = ref<HospitalAttachment[]>([])
+const uploadingPhoto = ref(false)
+const compressHint = ref('')
 
 // IO fields
 const ioDir = ref<IoDirection>('in')
@@ -81,6 +117,7 @@ const labItem = ref('')
 const labSummary = ref('')
 const labAbnormal = ref(false)
 const labMetrics = ref('')
+const labItems = ref<LabMetricItem[]>([])
 
 // Expense fields
 const expKind = ref<ExpenseKind>('charge')
@@ -132,83 +169,226 @@ function resetFields() {
   labSummary.value = ''
   labAbnormal.value = false
   labMetrics.value = ''
+  labItems.value = []
 
   expKind.value = 'charge'
   expYuan.value = ''
   expCat.value = '每日清单'
   expNote.value = ''
+
+  attachments.value = []
+  compressHint.value = ''
+  showSavePreset.value = false
+  presetName.value = ''
+}
+
+function applyPayloadToForm(type: EntryType, raw: Record<string, any>, keepAttachments: boolean) {
+  entryType.value = type
+  if (keepAttachments && Array.isArray(raw.attachments)) {
+    attachments.value = [...raw.attachments]
+  }
+  else {
+    attachments.value = []
+  }
+
+  if (type === 'io') {
+    ioDir.value = raw.direction || 'in'
+    ioCat.value = raw.category || (ioDir.value === 'in' ? '饮水' : '尿量')
+    ioMl.value = raw.volumeMl != null ? String(raw.volumeMl) : ''
+    ioNote.value = raw.note || ''
+  }
+  else if (type === 'vital') {
+    tempC.value = raw.tempC != null ? String(raw.tempC) : ''
+    sbp.value = raw.sbp != null ? String(raw.sbp) : ''
+    dbp.value = raw.dbp != null ? String(raw.dbp) : ''
+    hr.value = raw.hr != null ? String(raw.hr) : ''
+    spo2.value = raw.spo2 != null ? String(raw.spo2) : ''
+    glucose.value = raw.glucose != null ? String(raw.glucose) : ''
+    painScore.value = raw.painScore != null ? String(raw.painScore) : ''
+    vitalNote.value = raw.note || ''
+  }
+  else if (type === 'round') {
+    roundDoctor.value = raw.doctor || ''
+    roundSummary.value = raw.summary || ''
+    roundPlan.value = raw.plan || ''
+    roundTodos.value = Array.isArray(raw.todos) ? raw.todos.join('\n') : ''
+  }
+  else if (type === 'talk') {
+    talkSpeaker.value = raw.speaker || ''
+    talkTopic.value = raw.topic || ''
+    talkKeyPoints.value = raw.keyPoints || ''
+    talkQuestions.value = Array.isArray(raw.questions) ? raw.questions.join('\n') : ''
+    talkSigned.value = Boolean(raw.signedDoc)
+  }
+  else if (type === 'nursing') {
+    nursingCat.value = raw.category || '翻身拍背'
+    nursingDetail.value = raw.detail || ''
+    nursingTubeDue.value = raw.tubeDueDate || ''
+  }
+  else if (type === 'lab') {
+    labItem.value = raw.itemName || ''
+    labSummary.value = raw.summary || ''
+    labAbnormal.value = Boolean(raw.abnormalFlag)
+    labMetrics.value = raw.metricsText || ''
+    labItems.value = Array.isArray(raw.items) ? raw.items.map((it: LabMetricItem) => ({ ...it })) : []
+  }
+  else if (type === 'expense') {
+    expKind.value = raw.kind || 'charge'
+    expYuan.value = raw.amountCents != null ? (Number(raw.amountCents) / 100).toFixed(2) : ''
+    expCat.value = raw.category || '每日清单'
+    expNote.value = raw.note || ''
+  }
 }
 
 watch(
-  () => [props.visible, props.editingEntry, props.initialType, props.initialDirection] as const,
-  ([vis, ed, initType]) => {
+  () => [props.visible, props.editingEntry, props.copyFromEntry, props.initialType, props.initialDirection] as const,
+  ([vis, ed, cp, initType]) => {
     if (!vis)
       return
     resetFields()
     if (ed) {
-      entryType.value = ed.entryType
       setTimeFromUnix(ed.recordedAt)
-      if (ed.entryType === 'io') {
-        const p = ed.payload as IoEntryPayload
-        ioDir.value = p.direction
-        ioCat.value = p.category
-        ioMl.value = String(p.volumeMl)
-        ioNote.value = p.note || ''
-      }
-      else if (ed.entryType === 'vital') {
-        const p = ed.payload as VitalEntryPayload
-        tempC.value = p.tempC != null ? String(p.tempC) : ''
-        sbp.value = p.sbp != null ? String(p.sbp) : ''
-        dbp.value = p.dbp != null ? String(p.dbp) : ''
-        hr.value = p.hr != null ? String(p.hr) : ''
-        spo2.value = p.spo2 != null ? String(p.spo2) : ''
-        glucose.value = p.glucose != null ? String(p.glucose) : ''
-        painScore.value = p.painScore != null ? String(p.painScore) : ''
-        vitalNote.value = p.note || ''
-      }
-      else if (ed.entryType === 'round') {
-        const p = ed.payload as RoundEntryPayload
-        roundDoctor.value = p.doctor || ''
-        roundSummary.value = p.summary || ''
-        roundPlan.value = p.plan || ''
-        roundTodos.value = (p.todos || []).join('\n')
-      }
-      else if (ed.entryType === 'talk') {
-        const p = ed.payload as TalkEntryPayload
-        talkSpeaker.value = p.speaker || ''
-        talkTopic.value = p.topic || ''
-        talkKeyPoints.value = p.keyPoints || ''
-        talkQuestions.value = (p.questions || []).join('\n')
-        talkSigned.value = Boolean(p.signedDoc)
-      }
-      else if (ed.entryType === 'nursing') {
-        const p = ed.payload as NursingEntryPayload
-        nursingCat.value = p.category || '翻身拍背'
-        nursingDetail.value = p.detail || ''
-        nursingTubeDue.value = p.tubeDueDate || ''
-      }
-      else if (ed.entryType === 'lab') {
-        const p = ed.payload as LabEntryPayload
-        labItem.value = p.itemName || ''
-        labSummary.value = p.summary || ''
-        labAbnormal.value = Boolean(p.abnormalFlag)
-        labMetrics.value = p.metricsText || ''
-      }
-      else if (ed.entryType === 'expense') {
-        const p = ed.payload as ExpenseEntryPayload
-        expKind.value = p.kind
-        expYuan.value = (p.amountCents / 100).toFixed(2)
-        expCat.value = p.category || '每日清单'
-        expNote.value = p.note || ''
-      }
+      applyPayloadToForm(ed.entryType, ed.payload as any, true)
+    }
+    else if (cp) {
+      setTimeFromUnix(Math.floor(Date.now() / 1000))
+      applyPayloadToForm(cp.entryType, cp.payload as any, false)
     }
     else {
       entryType.value = initType || 'io'
       setTimeFromUnix(Math.floor(Date.now() / 1000))
+      // 尝试恢复草稿
+      try {
+        const raw = uni.getStorageSync(`${DRAFT_KEY}:${props.admissionId}:${entryType.value}`)
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          if (parsed && typeof parsed === 'object')
+            applyPayloadToForm(entryType.value, parsed, false)
+        }
+      }
+      catch {}
     }
   },
   { immediate: true },
 )
+
+const typePresets = computed(() => (props.presets || []).filter(p => p.entryType === entryType.value))
+
+function applyPreset(preset: HospitalPreset) {
+  applyPayloadToForm(entryType.value, preset.payload as any, false)
+  toast(`已套用预设：${preset.name}`)
+}
+
+function applyLabTemplate(tplKey: string) {
+  const tpl = LAB_PANEL_TEMPLATES.find(t => t.key === tplKey)
+  if (!tpl)
+    return
+  labItem.value = tpl.name
+  labItems.value = tpl.items.map(it => ({
+    ...it,
+    value: '',
+    flag: 'normal',
+  }))
+}
+
+function onLabValueInput(idx: number, val: string) {
+  const item = labItems.value[idx]
+  if (!item)
+    return
+  item.value = val
+  item.flag = inferLabFlag(val, item.refRange)
+  if (labItems.value.some(it => it.flag !== 'normal')) {
+    labAbnormal.value = true
+  }
+}
+
+function cycleLabFlag(idx: number) {
+  const item = labItems.value[idx]
+  if (!item)
+    return
+  const order: LabFlag[] = ['normal', 'high', 'low']
+  item.flag = order[(order.indexOf(item.flag) + 1) % order.length]
+}
+
+function addCustomLabRow() {
+  labItems.value.push({
+    key: `custom_${Date.now()}`,
+    name: '',
+    value: '',
+    unit: '',
+    refRange: '',
+    flag: 'normal',
+  })
+}
+
+async function handlePickPhoto() {
+  if (attachments.value.length >= 3) {
+    toast('单条记录最多附带 3 张照片')
+    return
+  }
+  // #ifdef H5
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = 'image/*'
+  input.onchange = async () => {
+    const file = input.files?.[0]
+    if (!file)
+      return
+    uploadingPhoto.value = true
+    try {
+      const compressed = await compressImageFileH5(file)
+      compressHint.value = `已压缩：${formatBytes(compressed.originalSize)} → ${formatBytes(compressed.compressedSize)}`
+      const uploaded = await uploadHospitalImage(props.admissionId, compressed.bytes, compressed.mime)
+      attachments.value.push(uploaded)
+      URL.revokeObjectURL(compressed.previewUrl)
+      toast('照片已压缩并上传')
+    }
+    catch (e: any) {
+      toast(e?.message || '上传失败')
+    }
+    finally {
+      uploadingPhoto.value = false
+    }
+  }
+  input.click()
+  // #endif
+  // #ifndef H5
+  uni.chooseImage({
+    count: 1,
+    sizeType: ['compressed'],
+    success: async (res) => {
+      const tempPath = res.tempFilePaths?.[0]
+      if (!tempPath)
+        return
+      uploadingPhoto.value = true
+      try {
+        const compressed = await compressImagePathNative(tempPath)
+        compressHint.value = `已压缩至 ${formatBytes(compressed.compressedSize)}`
+        const uploaded = await uploadHospitalImage(props.admissionId, compressed.bytes, compressed.mime)
+        attachments.value.push(uploaded)
+        toast('照片已压缩并上传')
+      }
+      catch (e: any) {
+        toast(e?.message || '上传失败')
+      }
+      finally {
+        uploadingPhoto.value = false
+      }
+    },
+  })
+  // #endif
+}
+
+async function removeAttachment(idx: number) {
+  const target = attachments.value[idx]
+  if (!target)
+    return
+  attachments.value.splice(idx, 1)
+  try {
+    await deleteHospitalImage(target.key)
+  }
+  catch {}
+}
 
 function parseNum(s: string): number | null {
   const t = s.trim()
@@ -224,10 +404,12 @@ function resolveRecordedAt(): number {
   return Math.floor(new Date(y, m - 1, d, hh || 0, mm || 0, 0).getTime() / 1000)
 }
 
-function buildPayload(): any | null {
+function buildPayload(forPreset = false): any | null {
+  const attList = forPreset ? undefined : (attachments.value.length > 0 ? attachments.value : undefined)
+
   if (entryType.value === 'io') {
     const ml = Math.round(Number(ioMl.value) || 0)
-    if (ml <= 0) {
+    if (!forPreset && ml <= 0) {
       toast('请输入大于 0 的毫升数')
       return null
     }
@@ -236,6 +418,7 @@ function buildPayload(): any | null {
       category: ioCat.value,
       volumeMl: ml,
       note: ioNote.value.trim() || undefined,
+      attachments: attList,
     } satisfies IoEntryPayload
   }
   if (entryType.value === 'vital') {
@@ -248,16 +431,17 @@ function buildPayload(): any | null {
       glucose: parseNum(glucose.value),
       painScore: parseNum(painScore.value),
       note: vitalNote.value.trim() || undefined,
+      attachments: attList,
     }
     const hasAny = p.tempC != null || p.sbp != null || p.dbp != null || p.hr != null || p.spo2 != null || p.glucose != null || p.painScore != null
-    if (!hasAny) {
+    if (!forPreset && !hasAny) {
       toast('请至少填写一项生命体征指标')
       return null
     }
     return p
   }
   if (entryType.value === 'round') {
-    if (!roundSummary.value.trim()) {
+    if (!forPreset && !roundSummary.value.trim()) {
       toast('请填写查房结论或医嘱调整摘要')
       return null
     }
@@ -266,10 +450,11 @@ function buildPayload(): any | null {
       summary: roundSummary.value.trim(),
       plan: roundPlan.value.trim() || undefined,
       todos: roundTodos.value.split('\n').map(s => s.trim()).filter(Boolean),
+      attachments: attList,
     } satisfies RoundEntryPayload
   }
   if (entryType.value === 'talk') {
-    if (!talkTopic.value.trim() || !talkKeyPoints.value.trim()) {
+    if (!forPreset && (!talkTopic.value.trim() || !talkKeyPoints.value.trim())) {
       toast('请填写谈话主题与核心要点')
       return null
     }
@@ -279,10 +464,11 @@ function buildPayload(): any | null {
       keyPoints: talkKeyPoints.value.trim(),
       questions: talkQuestions.value.split('\n').map(s => s.trim()).filter(Boolean),
       signedDoc: talkSigned.value,
+      attachments: attList,
     } satisfies TalkEntryPayload
   }
   if (entryType.value === 'nursing') {
-    if (!nursingDetail.value.trim()) {
+    if (!forPreset && !nursingDetail.value.trim()) {
       toast('请填写护理操作或观察详情')
       return null
     }
@@ -290,11 +476,23 @@ function buildPayload(): any | null {
       category: nursingCat.value,
       detail: nursingDetail.value.trim(),
       tubeDueDate: nursingTubeDue.value || undefined,
+      attachments: attList,
     } satisfies NursingEntryPayload
   }
   if (entryType.value === 'lab') {
-    if (!labItem.value.trim() || !labSummary.value.trim()) {
-      toast('请填写检查项目与结果摘要')
+    if (!forPreset && !labItem.value.trim()) {
+      toast('请填写检查/检验项目名称')
+      return null
+    }
+    const cleanItems = labItems.value
+      .filter(it => it.name.trim())
+      .map(it => ({
+        ...it,
+        value: forPreset ? '' : it.value.trim(),
+        flag: forPreset ? 'normal' : it.flag,
+      }))
+    if (!forPreset && !labSummary.value.trim() && !cleanItems.some(it => it.value)) {
+      toast('请填写结果摘要或至少一项检验指标数值')
       return null
     }
     return {
@@ -302,23 +500,77 @@ function buildPayload(): any | null {
       summary: labSummary.value.trim(),
       abnormalFlag: labAbnormal.value,
       metricsText: labMetrics.value.trim() || undefined,
+      items: cleanItems.length > 0 ? cleanItems : undefined,
+      attachments: attList,
     } satisfies LabEntryPayload
   }
   const yuan = Number(expYuan.value)
-  if (!Number.isFinite(yuan) || yuan <= 0) {
+  if (!forPreset && (!Number.isFinite(yuan) || yuan <= 0)) {
     toast('请输入有效金额')
     return null
   }
   return {
     kind: expKind.value,
-    amountCents: Math.round(yuan * 100),
+    amountCents: Number.isFinite(yuan) && yuan > 0 ? Math.round(yuan * 100) : 0,
     category: expCat.value,
     note: expNote.value.trim() || undefined,
+    attachments: attList,
   } satisfies ExpenseEntryPayload
 }
 
+async function handleSavePreset() {
+  if (!presetName.value.trim()) {
+    toast('请输入预设名称')
+    return
+  }
+  const payload = buildPayload(true)
+  if (!payload)
+    return
+  savingPreset.value = true
+  try {
+    await createHospitalPreset({
+      entryType: entryType.value,
+      name: presetName.value.trim(),
+      payload,
+    })
+    toast('已存为个人预设')
+    showSavePreset.value = false
+    presetName.value = ''
+    emit('presetChanged')
+  }
+  catch (e: any) {
+    toast(e?.message || '保存预设失败')
+  }
+  finally {
+    savingPreset.value = false
+  }
+}
+
+async function handleDeletePreset(id: number) {
+  await deleteHospitalPreset(id)
+  toast('已删除预设')
+  emit('presetChanged')
+}
+
+function saveDraft() {
+  if (props.editingEntry)
+    return
+  try {
+    const payload = buildPayload(true)
+    if (payload) {
+      uni.setStorageSync(`${DRAFT_KEY}:${props.admissionId}:${entryType.value}`, JSON.stringify(payload))
+    }
+  }
+  catch {}
+}
+
+function handleClose() {
+  saveDraft()
+  emit('close')
+}
+
 async function handleSave() {
-  const payload = buildPayload()
+  const payload = buildPayload(false)
   if (!payload)
     return
   saving.value = true
@@ -335,6 +587,10 @@ async function handleSave() {
         recordedAt,
         payload,
       })
+      try {
+        uni.removeStorageSync(`${DRAFT_KEY}:${props.admissionId}:${entryType.value}`)
+      }
+      catch {}
       toast('已保存记录')
     }
     emit('saved')
@@ -356,30 +612,64 @@ const ALL_TYPES = Object.entries(ENTRY_TYPE_META) as Array<[EntryType, { label: 
     :model-value="visible"
     position="center"
     :z-index="1100"
-    custom-style="width: min(94vw, 560px); border-radius: 16px; overflow: hidden;"
-    @close="emit('close')"
+    custom-style="width: min(94vw, 600px); border-radius: 16px; overflow: hidden;"
+    @close="handleClose"
   >
     <view class="ot-hosp-modal bg-card text-main">
       <view class="flex shrink-0 items-center justify-between border-b border-line px-4 py-3.5">
         <text class="text-15px text-main font-600">
           {{ editingEntry ? '编辑临床记录' : '新增临床记录' }}
         </text>
-        <view class="i-carbon-close cursor-pointer p-1 text-18px text-muted hover:text-main" @click="emit('close')" />
+        <view class="flex items-center gap-2.5">
+          <view
+            class="cursor-pointer border border-line rounded-8px bg-fill px-2.5 py-1 text-11px text-primary font-500"
+            @click="showSavePreset = !showSavePreset"
+          >
+            存为预设
+          </view>
+          <view class="i-carbon-close cursor-pointer p-1 text-18px text-muted hover:text-main" @click="handleClose" />
+        </view>
       </view>
 
       <scroll-view scroll-y class="ot-hosp-modal__scroll">
         <view class="box-border p-4 space-y-3.5">
+          <!-- Save Preset Inline Bar -->
+          <view v-if="showSavePreset" class="flex items-center gap-2 border border-line rounded-10px bg-fill p-2.5">
+            <input v-model="presetName" class="ot-hosp-input flex-1 bg-card!" placeholder="输入预设名称（如：术后血常规 / 早间饮水）" placeholder-class="text-muted">
+            <view class="ot-btn-primary shrink-0" @click="handleSavePreset">
+              {{ savingPreset ? '保存中...' : '保存预设' }}
+            </view>
+          </view>
+
           <!-- Type Selector -->
           <view v-if="!editingEntry" class="flex flex-wrap gap-1.5">
             <view
               v-for="[tKey, tMeta] in ALL_TYPES"
               :key="tKey"
-              class="flex cursor-pointer items-center gap-1 border rounded-8px px-2.5 py-1.5 text-12px transition-colors"
-              :class="entryType === tKey ? 'border-primary bg-primary/10 text-primary font-600' : 'border-line bg-fill text-muted'"
+              class="flex cursor-pointer items-center gap-1 border rounded-8px px-2.5 py-1.5 text-12px"
+              :style="entryType === tKey
+                ? { borderColor: 'var(--wot-color-theme, #4f6ef7)', background: 'rgba(79, 110, 247, 0.12)', color: 'var(--wot-color-theme, #4f6ef7)', fontWeight: '600' }
+                : { borderColor: 'var(--ot-border)', background: 'var(--ot-fill)', color: 'var(--ot-text-2)' }"
               @click="entryType = tKey"
             >
               <view :class="tMeta.icon" class="text-13px" />
               <text>{{ tMeta.label }}</text>
+            </view>
+          </view>
+
+          <!-- User Presets Bar -->
+          <view v-if="typePresets.length > 0" class="space-y-1.5">
+            <text class="ot-hosp-label">我的快捷预设（点击填充后微调即可）：</text>
+            <view class="flex flex-wrap gap-1.5">
+              <view
+                v-for="pr in typePresets"
+                :key="pr.id"
+                class="flex cursor-pointer items-center gap-1.5 border border-line rounded-8px bg-fill px-2.5 py-1 text-11px text-main hover:border-primary"
+                @click="applyPreset(pr)"
+              >
+                <text>{{ pr.name }}</text>
+                <view class="i-carbon-close text-12px text-muted hover:text-red-500" @click.stop="handleDeletePreset(pr.id)" />
+              </view>
             </view>
           </view>
 
@@ -410,14 +700,14 @@ const ALL_TYPES = Object.entries(ENTRY_TYPE_META) as Array<[EntryType, { label: 
             <view class="box-border h-38px flex items-center border border-line rounded-10px bg-fill p-1 text-12px">
               <view
                 class="h-full flex flex-1 cursor-pointer items-center justify-center rounded-7px"
-                :class="ioDir === 'in' ? 'bg-sky-500 text-white font-600' : 'text-muted'"
+                :style="ioDir === 'in' ? { background: '#0ea5e9', color: '#ffffff', fontWeight: '600' } : { color: 'var(--ot-text-2)' }"
                 @click="ioDir = 'in'; ioCat = IO_IN_CATEGORIES[0]"
               >
                 入量（摄入/输液）
               </view>
               <view
                 class="h-full flex flex-1 cursor-pointer items-center justify-center rounded-7px"
-                :class="ioDir === 'out' ? 'bg-amber-500 text-white font-600' : 'text-muted'"
+                :style="ioDir === 'out' ? { background: '#f59e0b', color: '#ffffff', fontWeight: '600' } : { color: 'var(--ot-text-2)' }"
                 @click="ioDir = 'out'; ioCat = IO_OUT_CATEGORIES[0]"
               >
                 出量（排尿/引流）
@@ -428,7 +718,9 @@ const ALL_TYPES = Object.entries(ENTRY_TYPE_META) as Array<[EntryType, { label: 
                 v-for="cat in (ioDir === 'in' ? IO_IN_CATEGORIES : IO_OUT_CATEGORIES)"
                 :key="cat"
                 class="cursor-pointer border rounded-8px px-2.5 py-1 text-12px"
-                :class="ioCat === cat ? 'border-primary bg-primary/10 text-primary font-500' : 'border-line bg-fill text-muted'"
+                :style="ioCat === cat
+                  ? { borderColor: 'var(--wot-color-theme, #4f6ef7)', background: 'rgba(79, 110, 247, 0.12)', color: 'var(--wot-color-theme, #4f6ef7)', fontWeight: '600' }
+                  : { borderColor: 'var(--ot-border)', background: 'var(--ot-fill)', color: 'var(--ot-text-2)' }"
                 @click="ioCat = cat"
               >
                 {{ cat }}
@@ -478,6 +770,75 @@ const ALL_TYPES = Object.entries(ENTRY_TYPE_META) as Array<[EntryType, { label: 
                 <input v-model="painScore" type="digit" class="ot-hosp-input shrink-0 w-24!" placeholder="0~10" placeholder-class="text-muted">
                 <input v-model="vitalNote" class="ot-hosp-input min-w-0 flex-1" placeholder="如：术后静息状态" placeholder-class="text-muted">
               </view>
+            </view>
+          </template>
+
+          <!-- Lab Form (Structured Blood & Lab Panels) -->
+          <template v-else-if="entryType === 'lab'">
+            <view class="space-y-1.5">
+              <text class="ot-hosp-label">快捷检验模板：</text>
+              <view class="flex flex-wrap gap-1.5">
+                <view
+                  v-for="tpl in LAB_PANEL_TEMPLATES"
+                  :key="tpl.key"
+                  class="cursor-pointer border border-line rounded-8px bg-fill px-2.5 py-1 text-11px text-main hover:border-primary"
+                  @click="applyLabTemplate(tpl.key)"
+                >
+                  {{ tpl.name }}
+                </view>
+              </view>
+            </view>
+
+            <view>
+              <text class="ot-hosp-label">检查 / 检验项目 *</text>
+              <input v-model="labItem" class="ot-hosp-input" placeholder="如：血常规 + CRP / 腹部CT" placeholder-class="text-muted">
+            </view>
+
+            <!-- Structured Metrics -->
+            <view class="border border-line rounded-10px bg-fill p-3 space-y-2">
+              <view class="flex items-center justify-between">
+                <text class="text-12px text-main font-600">结构化血象/化验指标</text>
+                <text class="cursor-pointer text-11px text-primary font-500" @click="addCustomLabRow">+ 添加自定义指标</text>
+              </view>
+              <view v-if="labItems.length === 0" class="py-2 text-center text-11px text-muted">
+                可点击上方「快捷检验模板」一键展开血常规/CRP/肝肾功指标
+              </view>
+              <view v-else class="space-y-2">
+                <view v-for="(it, idx) in labItems" :key="it.key" class="flex flex-wrap items-center gap-1.5">
+                  <input
+                    v-model="it.name"
+                    class="ot-hosp-input min-w-100px flex-1 h-32px! bg-card! text-12px!"
+                    placeholder="指标名"
+                  >
+                  <input
+                    :value="it.value"
+                    class="ot-hosp-input shrink-0 h-32px! w-20! bg-card! text-12px!"
+                    placeholder="数值"
+                    @input="(e: any) => onLabValueInput(idx, e.detail?.value ?? '')"
+                  >
+                  <text v-if="it.unit" class="w-12 shrink-0 truncate text-10px text-muted">{{ it.unit }}</text>
+                  <view
+                    class="w-10 shrink-0 cursor-pointer rounded-6px py-1 text-center text-11px font-600"
+                    :style="it.flag === 'high'
+                      ? { background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444' }
+                      : it.flag === 'low'
+                        ? { background: 'rgba(59, 130, 246, 0.14)', color: '#3b82f6' }
+                        : { background: 'var(--ot-card)', color: 'var(--ot-text-3)' }"
+                    @click="cycleLabFlag(idx)"
+                  >
+                    {{ it.flag === 'high' ? '↑偏高' : (it.flag === 'low' ? '↓偏低' : '正常') }}
+                  </view>
+                </view>
+              </view>
+            </view>
+
+            <view>
+              <text class="ot-hosp-label">结论摘要（医生解读/重点提示）</text>
+              <textarea v-model="labSummary" class="ot-hosp-textarea h-64px!" placeholder="如：白细胞降至正常，CRP 较前下降" placeholder-class="text-muted" />
+            </view>
+            <view class="flex cursor-pointer items-center gap-2 text-12px text-main" @click="labAbnormal = !labAbnormal">
+              <view :class="labAbnormal ? 'i-carbon-checkbox-checked-filled text-amber-500' : 'i-carbon-checkbox text-muted'" class="text-16px" />
+              <text>存在异常提示（需重点关注）</text>
             </view>
           </template>
 
@@ -534,7 +895,9 @@ const ALL_TYPES = Object.entries(ENTRY_TYPE_META) as Array<[EntryType, { label: 
                 v-for="cat in NURSING_CATEGORIES"
                 :key="cat"
                 class="cursor-pointer border rounded-8px px-2.5 py-1 text-12px"
-                :class="nursingCat === cat ? 'border-primary bg-primary/10 text-primary font-500' : 'border-line bg-fill text-muted'"
+                :style="nursingCat === cat
+                  ? { borderColor: 'var(--wot-color-theme, #4f6ef7)', background: 'rgba(79, 110, 247, 0.12)', color: 'var(--wot-color-theme, #4f6ef7)', fontWeight: '600' }
+                  : { borderColor: 'var(--ot-border)', background: 'var(--ot-fill)', color: 'var(--ot-text-2)' }"
                 @click="nursingCat = cat"
               >
                 {{ cat }}
@@ -555,26 +918,6 @@ const ALL_TYPES = Object.entries(ENTRY_TYPE_META) as Array<[EntryType, { label: 
             </view>
           </template>
 
-          <!-- Lab Form -->
-          <template v-else-if="entryType === 'lab'">
-            <view>
-              <text class="ot-hosp-label">检查 / 检验项目 *</text>
-              <input v-model="labItem" class="ot-hosp-input" placeholder="如：血常规 + CRP / 腹部CT" placeholder-class="text-muted">
-            </view>
-            <view>
-              <text class="ot-hosp-label">结果摘要 *</text>
-              <textarea v-model="labSummary" class="ot-hosp-textarea" placeholder="如：白细胞降至正常，CRP 12mg/L" placeholder-class="text-muted" />
-            </view>
-            <view>
-              <text class="ot-hosp-label">关键数值记录（可选）</text>
-              <input v-model="labMetrics" class="ot-hosp-input" placeholder="如：WBC 8.2 / Hb 118 / K+ 4.1" placeholder-class="text-muted">
-            </view>
-            <view class="flex cursor-pointer items-center gap-2 text-12px text-main" @click="labAbnormal = !labAbnormal">
-              <view :class="labAbnormal ? 'i-carbon-checkbox-checked-filled text-amber-500' : 'i-carbon-checkbox text-muted'" class="text-16px" />
-              <text>存在异常提示（需重点关注）</text>
-            </view>
-          </template>
-
           <!-- Expense Form -->
           <template v-else-if="entryType === 'expense'">
             <view class="box-border h-38px flex items-center border border-line rounded-10px bg-fill p-1 text-12px">
@@ -582,7 +925,9 @@ const ALL_TYPES = Object.entries(ENTRY_TYPE_META) as Array<[EntryType, { label: 
                 v-for="opt in EXPENSE_KIND_OPTIONS"
                 :key="opt.value"
                 class="h-full flex flex-1 cursor-pointer items-center justify-center rounded-7px"
-                :class="expKind === opt.value ? 'bg-card text-primary font-600 shadow-sm' : 'text-muted'"
+                :style="expKind === opt.value
+                  ? { background: 'var(--ot-card)', color: 'var(--wot-color-theme, #4f6ef7)', fontWeight: '600' }
+                  : { color: 'var(--ot-text-2)' }"
                 @click="expKind = opt.value"
               >
                 {{ opt.label }}
@@ -608,17 +953,47 @@ const ALL_TYPES = Object.entries(ENTRY_TYPE_META) as Array<[EntryType, { label: 
               <input v-model="expNote" class="ot-hosp-input" placeholder="如：微信缴费 / 医保统筹后自付" placeholder-class="text-muted">
             </view>
           </template>
+
+          <!-- Photo Attachments (All entry types, client-compressed) -->
+          <view class="border-t border-line pt-3 space-y-2">
+            <view class="flex items-center justify-between">
+              <view>
+                <text class="text-12px text-main font-600">拍照 / 单据附件（最多 3 张）</text>
+                <text v-if="compressHint" class="ml-2 text-10px text-emerald-500">{{ compressHint }}</text>
+                <text v-else class="ml-2 text-10px text-muted">自动压缩至 ≤240KB 后安全存入 R2</text>
+              </view>
+              <view
+                class="cursor-pointer border border-line rounded-8px bg-fill px-2.5 py-1 text-11px text-main font-500 hover:border-primary"
+                :class="{ 'opacity-50': uploadingPhoto || attachments.length >= 3 }"
+                @click="!uploadingPhoto && handlePickPhoto()"
+              >
+                {{ uploadingPhoto ? '压缩上传中...' : '+ 拍照/选图' }}
+              </view>
+            </view>
+
+            <view v-if="attachments.length > 0" class="flex flex-wrap gap-2">
+              <view
+                v-for="(att, idx) in attachments"
+                :key="att.key"
+                class="flex items-center gap-1.5 border border-line rounded-8px bg-fill px-2.5 py-1 text-11px text-main"
+              >
+                <view class="i-carbon-image text-13px text-primary" />
+                <text>照片 {{ idx + 1 }} ({{ formatBytes(att.size) }})</text>
+                <view class="i-carbon-close cursor-pointer text-13px text-muted hover:text-red-500" @click="removeAttachment(idx)" />
+              </view>
+            </view>
+          </view>
         </view>
       </scroll-view>
 
       <view class="flex shrink-0 items-center justify-end gap-2 border-t border-line px-4 py-3 pb-safe">
-        <view class="cursor-pointer border border-line rounded-10px px-4 py-1.5 text-12px text-main" @click="emit('close')">
+        <view class="cursor-pointer border border-line rounded-10px px-4 py-1.5 text-12px text-main" @click="handleClose">
           取消
         </view>
         <view
-          class="cursor-pointer rounded-10px bg-primary px-4 py-1.5 text-12px text-white font-500"
-          :class="{ 'opacity-50': saving }"
-          @click="handleSave"
+          class="ot-btn-primary px-4! py-1.5!"
+          :class="{ 'opacity-50': saving || uploadingPhoto }"
+          @click="!saving && !uploadingPhoto && handleSave()"
         >
           {{ saving ? '保存中...' : '保存记录' }}
         </view>
@@ -677,5 +1052,19 @@ const ALL_TYPES = Object.entries(ENTRY_TYPE_META) as Array<[EntryType, { label: 
   color: var(--ot-text);
   background: var(--ot-fill);
   border: 1px solid var(--ot-border);
+}
+
+.ot-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--wot-color-theme, #4f6ef7);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
 }
 </style>

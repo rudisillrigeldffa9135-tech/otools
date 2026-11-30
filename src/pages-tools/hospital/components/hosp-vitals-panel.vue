@@ -3,6 +3,7 @@ import type { HospitalEntry, VitalEntryPayload } from '../types'
 import { deleteHospitalEntry } from '@/api/hospital'
 import { toast } from '@/utils/common'
 import { formatDateTime } from '../calc'
+import HospPhotoStrip from './hosp-photo-strip.vue'
 
 const props = defineProps<{
   entries: HospitalEntry[]
@@ -11,6 +12,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   addVital: []
   edit: [entry: HospitalEntry]
+  copy: [entry: HospitalEntry]
   changed: []
 }>()
 
@@ -83,40 +85,37 @@ function handleDelete(id: number) {
 <template>
   <view class="space-y-3">
     <!-- Latest Summary -->
-    <view class="border border-line rounded-xl bg-card p-3.5 space-y-3">
+    <view class="border border-line rounded-14px bg-card p-4 space-y-3">
       <view class="flex items-center justify-between">
-        <text class="text-13px text-main font-600">最近生命体征</text>
-        <view
-          class="flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-12px text-white font-500"
-          @click="emit('addVital')"
-        >
+        <text class="text-14px text-main font-600">最近生命体征</text>
+        <view class="ot-btn-primary" @click="emit('addVital')">
           <view class="i-carbon-add text-15px" />
           <text>记录体征</text>
         </view>
       </view>
 
       <view class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
+        <view class="rounded-10px bg-fill p-3">
           <text class="block text-11px text-muted">体温</text>
-          <text class="mt-0.5 block text-17px font-700" :class="(latest?.tempC ?? 0) >= 37.3 ? 'text-rose-500' : 'text-main'">
+          <text class="mt-0.5 block text-17px font-700" :style="{ color: (latest?.tempC ?? 0) >= 37.3 ? '#ef4444' : 'var(--ot-text)' }">
             {{ latest?.tempC != null ? `${latest.tempC} ℃` : '-' }}
           </text>
         </view>
-        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
+        <view class="rounded-10px bg-fill p-3">
           <text class="block text-11px text-muted">血压</text>
           <text class="mt-0.5 block text-17px text-main font-700">
             {{ latest?.sbp != null && latest?.dbp != null ? `${latest.sbp}/${latest.dbp}` : '-' }}
           </text>
         </view>
-        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
+        <view class="rounded-10px bg-fill p-3">
           <text class="block text-11px text-muted">心率</text>
           <text class="mt-0.5 block text-17px text-main font-700">
             {{ latest?.hr != null ? `${latest.hr} 次/分` : '-' }}
           </text>
         </view>
-        <view class="border border-line rounded-lg bg-fill/60 p-2.5">
+        <view class="rounded-10px bg-fill p-3">
           <text class="block text-11px text-muted">血氧 SpO2</text>
-          <text class="mt-0.5 block text-17px font-700" :class="(latest?.spo2 ?? 100) < 95 ? 'text-amber-500' : 'text-emerald-500'">
+          <text class="mt-0.5 block text-17px font-700" :style="{ color: (latest?.spo2 ?? 100) < 95 ? '#f59e0b' : '#10b981' }">
             {{ latest?.spo2 != null ? `${latest.spo2}%` : '-' }}
           </text>
         </view>
@@ -124,15 +123,15 @@ function handleDelete(id: number) {
     </view>
 
     <!-- Trend Chart -->
-    <view class="border border-line rounded-xl bg-card p-3.5 space-y-2.5">
+    <view class="border border-line rounded-14px bg-card p-4 space-y-2.5">
       <view class="flex flex-wrap items-center justify-between gap-2">
-        <text class="text-12px text-main font-600">变化趋势</text>
-        <view class="flex flex-wrap border border-line rounded-lg bg-fill p-0.5 text-11px">
+        <text class="text-13px text-main font-600">变化趋势</text>
+        <view class="flex flex-wrap border border-line rounded-8px bg-fill p-0.5 text-11px">
           <view
             v-for="opt in TREND_OPTIONS"
             :key="opt.key"
-            class="cursor-pointer rounded-md px-2 py-1"
-            :class="trendMetric === opt.key ? 'bg-primary text-white font-600' : 'text-muted'"
+            class="cursor-pointer rounded-6px px-2 py-1"
+            :style="trendMetric === opt.key ? { background: 'var(--ot-card)', color: 'var(--wot-color-theme, #4f6ef7)', fontWeight: '600' } : { color: 'var(--ot-text-3)' }"
             @click="trendMetric = opt.key"
           >
             {{ opt.label }}
@@ -162,7 +161,7 @@ function handleDelete(id: number) {
     </view>
 
     <!-- History List -->
-    <view class="border border-line rounded-xl bg-card p-3.5 space-y-2">
+    <view class="border border-line rounded-14px bg-card p-4 space-y-2">
       <text class="block text-12px text-muted font-600">体征明细 ({{ vitalEntries.length }})</text>
       <view v-if="vitalEntries.length === 0" class="py-6 text-center text-12px text-muted">
         暂无体征记录
@@ -170,22 +169,45 @@ function handleDelete(id: number) {
       <view
         v-for="item in vitalEntries"
         :key="item.id"
-        class="flex items-center justify-between gap-2 border border-line/60 rounded-lg bg-fill/50 px-3 py-2 text-12px"
+        class="rounded-10px bg-fill px-3 py-2.5 text-12px space-y-1.5"
       >
-        <view class="min-w-0 flex-1 cursor-pointer" @click="emit('edit', item)">
-          <text class="block text-11px text-muted">{{ formatDateTime(item.recordedAt) }}</text>
-          <view class="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-main font-500">
-            <text v-if="item.payload.tempC != null">体温 {{ item.payload.tempC }}℃</text>
-            <text v-if="item.payload.sbp != null && item.payload.dbp != null">血压 {{ item.payload.sbp }}/{{ item.payload.dbp }}</text>
-            <text v-if="item.payload.hr != null">心率 {{ item.payload.hr }}</text>
-            <text v-if="item.payload.spo2 != null">血氧 {{ item.payload.spo2 }}%</text>
-            <text v-if="item.payload.glucose != null">血糖 {{ item.payload.glucose }}</text>
-            <text v-if="item.payload.painScore != null">疼痛 {{ item.payload.painScore }}/10</text>
+        <view class="flex items-center justify-between gap-2">
+          <view class="min-w-0 flex-1 cursor-pointer" @click="emit('edit', item)">
+            <text class="block text-11px text-muted">{{ formatDateTime(item.recordedAt) }}</text>
+            <view class="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-main font-500">
+              <text v-if="item.payload.tempC != null">体温 {{ item.payload.tempC }}℃</text>
+              <text v-if="item.payload.sbp != null && item.payload.dbp != null">血压 {{ item.payload.sbp }}/{{ item.payload.dbp }}</text>
+              <text v-if="item.payload.hr != null">心率 {{ item.payload.hr }}</text>
+              <text v-if="item.payload.spo2 != null">血氧 {{ item.payload.spo2 }}%</text>
+              <text v-if="item.payload.glucose != null">血糖 {{ item.payload.glucose }}</text>
+              <text v-if="item.payload.painScore != null">疼痛 {{ item.payload.painScore }}/10</text>
+            </view>
+            <text v-if="item.payload.note" class="mt-0.5 block text-11px text-muted">{{ item.payload.note }}</text>
           </view>
-          <text v-if="item.payload.note" class="mt-0.5 block text-11px text-muted">{{ item.payload.note }}</text>
+          <view class="flex shrink-0 items-center gap-2.5 text-11px text-muted">
+            <text class="cursor-pointer hover:text-primary" @click="emit('copy', item)">复用</text>
+            <view class="i-carbon-trash-can cursor-pointer text-14px hover:text-red-500" @click="handleDelete(item.id)" />
+          </view>
         </view>
-        <view class="i-carbon-trash-can shrink-0 cursor-pointer text-14px text-muted hover:text-red-500" @click="handleDelete(item.id)" />
+        <HospPhotoStrip :attachments="item.payload.attachments" />
       </view>
     </view>
   </view>
 </template>
+
+<style lang="scss" scoped>
+.ot-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--wot-color-theme, #4f6ef7);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+</style>

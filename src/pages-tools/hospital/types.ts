@@ -10,6 +10,15 @@ export type MedRoute = 'oral' | 'iv' | 'im' | 'sc' | 'external' | 'other'
 
 export type ExpenseKind = 'deposit' | 'charge' | 'refund'
 
+export type LabFlag = 'normal' | 'high' | 'low'
+
+export interface HospitalAttachment {
+  key: string
+  mime: string
+  size: number
+  name?: string
+}
+
 export interface HospitalAdmissionSecret {
   patientName: string
   hospital: string
@@ -36,6 +45,7 @@ export interface IoEntryPayload {
   category: string
   volumeMl: number
   note?: string
+  attachments?: HospitalAttachment[]
 }
 
 export interface VitalEntryPayload {
@@ -48,6 +58,7 @@ export interface VitalEntryPayload {
   weightKg?: number | null
   painScore?: number | null
   note?: string
+  attachments?: HospitalAttachment[]
 }
 
 export interface RoundEntryPayload {
@@ -55,6 +66,7 @@ export interface RoundEntryPayload {
   summary: string
   plan?: string
   todos?: string[]
+  attachments?: HospitalAttachment[]
 }
 
 export interface TalkEntryPayload {
@@ -63,12 +75,23 @@ export interface TalkEntryPayload {
   keyPoints: string
   questions?: string[]
   signedDoc?: boolean
+  attachments?: HospitalAttachment[]
 }
 
 export interface NursingEntryPayload {
   category: string
   detail: string
   tubeDueDate?: string
+  attachments?: HospitalAttachment[]
+}
+
+export interface LabMetricItem {
+  key: string
+  name: string
+  value: string
+  unit: string
+  refRange: string
+  flag: LabFlag
 }
 
 export interface LabEntryPayload {
@@ -76,6 +99,8 @@ export interface LabEntryPayload {
   summary: string
   abnormalFlag?: boolean
   metricsText?: string
+  items?: LabMetricItem[]
+  attachments?: HospitalAttachment[]
 }
 
 export interface ExpenseEntryPayload {
@@ -83,6 +108,7 @@ export interface ExpenseEntryPayload {
   amountCents: number
   category: string
   note?: string
+  attachments?: HospitalAttachment[]
 }
 
 export interface HospitalEntryPayloadMap {
@@ -101,6 +127,18 @@ export interface HospitalEntry<T extends EntryType = EntryType> {
   entryType: T
   recordedAt: number
   payload: HospitalEntryPayloadMap[T]
+  createdAt: number
+  updatedAt: number
+}
+
+export interface HospitalPresetSecret {
+  name: string
+  payload: Record<string, unknown>
+}
+
+export interface HospitalPreset extends HospitalPresetSecret {
+  id: number
+  entryType: EntryType
   createdAt: number
   updatedAt: number
 }
@@ -145,4 +183,5 @@ export interface HospitalOverview {
   entries: HospitalEntry[]
   medications: HospitalMedication[]
   medLogs: HospitalMedLog[]
+  presets: HospitalPreset[]
 }

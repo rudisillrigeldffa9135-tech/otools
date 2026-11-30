@@ -3,18 +3,21 @@ import type {
   EntryType,
   HospitalAdmission,
   HospitalAdmissionSecret,
+  HospitalAttachment,
   HospitalEntry,
   HospitalEntryPayloadMap,
   HospitalMedication,
   HospitalMedicationSecret,
   HospitalMedLog,
   HospitalMedLogSecret,
+  HospitalPreset,
+  HospitalPresetSecret,
   MedOrderType,
 } from '../../src/pages-tools/hospital/types'
 import type { Env } from './lib'
 import { isValidYmd, todayYmd } from '../../src/pages-tools/hospital/calc'
 import { requireUser } from './auth'
-import { decryptJson, encryptJson } from './crypto'
+import { decryptJson, encryptJson, fromBase64 } from './crypto'
 import { ApiError, now, readJson, str } from './lib'
 
 interface AdmissionRow {
@@ -145,6 +148,49 @@ async function decodeMedLog(env: Env, row: MedLogRow): Promise<HospitalMedLog> {
   }
 }
 
+interface PresetRow {
+  id: number
+  user_id: number
+  entry_type: EntryType
+  data: string
+  created_at: number
+  updated_at: number
+}
+
+interface AttachmentRow {
+  id: number
+  user_id: number
+  admission_id: number
+  r2_key: string
+  mime: string
+  size_bytes: number
+  created_at: number
+}
+
+const MAX_IMAGE_BYTES = 500 * 1024
+const MAX_USER_IMAGE_BYTES = 100 * 1024 * 1024
+
+async function decodePreset(env: Env, row: PresetRow): Promise<HospitalPreset> {
+  const secret = await decryptRow<HospitalPresetSecret>(env, row.user_id, row.data)
+  return {
+    id: row.id,
+    entryType: row.entry_type,
+    name: secret.name || '',
+    payload: secret.payload || {},
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+async function cleanupR2Keys(env: Env, userId: number, keys: string[]) {
+  if (!keys.length)
+    return
+  await Promise.all(keys.map(k => env.FILES?.delete(k).catch(() => {})))
+  for (const k of keys) {
+    await env.DB.prepare('DELETE FROM hospital_attachments WHERE r2_key = ? AND user_id = ?').bind(k, userId).run()
+  }
+}
+
 function checkYmd(value: unknown, label: string, required = false): string {
   const s = str(value, label, { required, max: 10 })
   if (s && !isValidYmd(s))
@@ -166,13 +212,20 @@ export async function overview(req: Request, env: Env) {
   const url = new URL(req.url)
   const reqAdmId = Number(url.searchParams.get('admissionId') || 0)
 
-  const admRes = await env.DB.prepare(
-    'SELECT * FROM hospital_admissions WHERE user_id = ? ORDER BY CASE WHEN status = \'admitted\' THEN 0 ELSE 1 END, admit_date DESC, id DESC',
-  ).bind(user.id).all<AdmissionRow>()
+  const [admRes, presetRes] = await Promise.all([
+    env.DB.prepare(
+      'SELECT * FROM hospital_admissions WHERE user_id = ? ORDER BY CASE WHEN status = \'admitted\' THEN 0 ELSE 1 END, admit_date DESC, id DESC',
+    ).bind(user.id).all<AdmissionRow>(),
+    env.DB.prepare('SELECT * FROM hospital_presets WHERE user_id = ? ORDER BY id DESC')
+      .bind(user.id)
+      .all<PresetRow>(),
+  ])
 
   const admissions = await Promise.all((admRes.results || []).map(r => decodeAdmission(env, r)))
+  const presets = await Promise.all((presetRes.results || []).map(r => decodePreset(env, r)))
+
   if (admissions.length === 0) {
-    return { admissions: [], activeAdmissionId: null, entries: [], medications: [], medLogs: [] }
+    return { admissions: [], activeAdmissionId: null, entries: [], medications: [], medLogs: [], presets }
   }
 
   const targetAdm = admissions.find(a => a.id === reqAdmId) || admissions[0]
@@ -201,6 +254,7 @@ export async function overview(req: Request, env: Env) {
     entries,
     medications,
     medLogs,
+    presets,
   }
 }
 
@@ -271,6 +325,10 @@ export async function deleteAdmission(req: Request, env: Env, params: Record<str
   const user = await requireUser(req, env)
   const id = Number(params.id)
   await ensureAdmissionOwned(env, user.id, id)
+  const attRes = await env.DB.prepare('SELECT r2_key FROM hospital_attachments WHERE admission_id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .all<{ r2_key: string }>()
+  await cleanupR2Keys(env, user.id, (attRes.results || []).map(r => r.r2_key))
   await env.DB.prepare('DELETE FROM hospital_admissions WHERE id = ? AND user_id = ?').bind(id, user.id).run()
   return { deleted: true }
 }
@@ -324,9 +382,16 @@ export async function updateEntry(req: Request, env: Env, params: Record<string,
 export async function deleteEntry(req: Request, env: Env, params: Record<string, string>) {
   const user = await requireUser(req, env)
   const id = Number(params.id)
-  const res = await env.DB.prepare('DELETE FROM hospital_entries WHERE id = ? AND user_id = ?').bind(id, user.id).run()
-  if (!res.meta.changes)
+  const existing = await env.DB.prepare('SELECT * FROM hospital_entries WHERE id = ? AND user_id = ?').bind(id, user.id).first<EntryRow>()
+  if (!existing)
     throw new ApiError(404, '记录不存在')
+  try {
+    const payload = await decryptRow<{ attachments?: HospitalAttachment[] }>(env, user.id, existing.data)
+    const keys = (payload.attachments || []).map(a => a.key).filter(Boolean)
+    await cleanupR2Keys(env, user.id, keys)
+  }
+  catch {}
+  await env.DB.prepare('DELETE FROM hospital_entries WHERE id = ? AND user_id = ?').bind(id, user.id).run()
   return { deleted: true }
 }
 
@@ -442,4 +507,162 @@ export async function deleteMedLog(req: Request, env: Env, params: Record<string
   if (!res.meta.changes)
     throw new ApiError(404, '用药记录不存在')
   return { deleted: true }
+}
+
+export async function createPreset(req: Request, env: Env) {
+  const user = await requireUser(req, env)
+  const body = await readJson(req)
+  const entryType = body.entryType as EntryType
+  if (!VALID_ENTRY_TYPES.includes(entryType))
+    throw new ApiError(400, '不支持的记录类型')
+
+  const name = str(body.name, '预设名称', { required: true, max: 40 })
+  if (!body.payload || typeof body.payload !== 'object')
+    throw new ApiError(400, '预设内容不能为空')
+
+  const secret: HospitalPresetSecret = {
+    name,
+    payload: body.payload as Record<string, unknown>,
+  }
+  const ts = now()
+  const cipher = await encryptJson(env.VAULT_KEY, user.id, secret)
+  const res = await env.DB.prepare(
+    'INSERT INTO hospital_presets (user_id, entry_type, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+  ).bind(user.id, entryType, cipher, ts, ts).run()
+
+  const id = Number(res.meta.last_row_id)
+  const created = await env.DB.prepare('SELECT * FROM hospital_presets WHERE id = ?').bind(id).first<PresetRow>()
+  return decodePreset(env, created!)
+}
+
+export async function deletePreset(req: Request, env: Env, params: Record<string, string>) {
+  const user = await requireUser(req, env)
+  const id = Number(params.id)
+  const res = await env.DB.prepare('DELETE FROM hospital_presets WHERE id = ? AND user_id = ?').bind(id, user.id).run()
+  if (!res.meta.changes)
+    throw new ApiError(404, '预设不存在')
+  return { deleted: true }
+}
+
+export async function uploadImage(req: Request, env: Env) {
+  const user = await requireUser(req, env)
+  if (!env.FILES)
+    throw new ApiError(503, '服务器尚未开通 R2 存储，无法上传图片')
+
+  const url = new URL(req.url)
+  const admissionId = Number(url.searchParams.get('admissionId') || 0)
+  await ensureAdmissionOwned(env, user.id, admissionId)
+
+  let bytes: Uint8Array
+  let mime = 'image/jpeg'
+  const ct = (req.headers.get('content-type') || '').toLowerCase()
+
+  if (ct.includes('application/json')) {
+    const body = await readJson(req)
+    const b64 = str(body.base64, '图片数据', { required: true, max: 900000 })
+    mime = str(body.mime, '图片类型', { max: 40 }) || 'image/jpeg'
+    bytes = fromBase64(b64)
+  }
+  else {
+    mime = ct.split(';')[0] || 'image/jpeg'
+    bytes = new Uint8Array(await req.arrayBuffer())
+  }
+
+  if (!['image/webp', 'image/jpeg', 'image/jpg', 'image/png'].includes(mime))
+    throw new ApiError(400, '仅支持 WebP / JPEG / PNG 图片')
+  if (bytes.byteLength === 0)
+    throw new ApiError(400, '图片内容为空')
+  if (bytes.byteLength > MAX_IMAGE_BYTES)
+    throw new ApiError(413, '单张压缩后图片不能超过 500KB')
+
+  const usage = await env.DB.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS total FROM hospital_attachments WHERE user_id = ?')
+    .bind(user.id)
+    .first<{ total: number }>()
+  if ((usage?.total || 0) + bytes.byteLength > MAX_USER_IMAGE_BYTES)
+    throw new ApiError(413, '住院附件空间已达 100MB 上限，请清理旧照片后重试')
+
+  const ext = mime === 'image/webp' ? 'webp' : (mime === 'image/png' ? 'png' : 'jpg')
+  const key = `hosp/${user.id}/${admissionId}/${crypto.randomUUID()}.${ext}`
+  await env.FILES.put(key, bytes, { httpMetadata: { contentType: mime } })
+
+  const ts = now()
+  await env.DB.prepare(
+    'INSERT INTO hospital_attachments (user_id, admission_id, r2_key, mime, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).bind(user.id, admissionId, key, mime, bytes.byteLength, ts).run()
+
+  return {
+    key,
+    mime,
+    size: bytes.byteLength,
+  } satisfies HospitalAttachment
+}
+
+export async function getImage(req: Request, env: Env) {
+  const user = await requireUser(req, env)
+  if (!env.FILES)
+    throw new ApiError(503, 'R2 存储未开通')
+  const url = new URL(req.url)
+  const key = url.searchParams.get('key') || ''
+  if (!key.startsWith(`hosp/${user.id}/`))
+    throw new ApiError(403, '无权访问该附件')
+
+  const att = await env.DB.prepare('SELECT * FROM hospital_attachments WHERE r2_key = ? AND user_id = ?')
+    .bind(key, user.id)
+    .first<AttachmentRow>()
+  if (!att)
+    throw new ApiError(404, '图片不存在')
+
+  const obj = await env.FILES.get(key)
+  if (!obj)
+    throw new ApiError(404, '图片文件已清理')
+
+  return new Response(obj.body, {
+    headers: {
+      'Content-Type': att.mime,
+      'Cache-Control': 'private, max-age=86400',
+    },
+  })
+}
+
+export async function deleteImage(req: Request, env: Env) {
+  const user = await requireUser(req, env)
+  const url = new URL(req.url)
+  const key = url.searchParams.get('key') || ''
+  if (!key.startsWith(`hosp/${user.id}/`))
+    throw new ApiError(403, '无权操作')
+  await cleanupR2Keys(env, user.id, [key])
+  return { deleted: true }
+}
+
+export async function purgeAdmissionImages(req: Request, env: Env, params: Record<string, string>) {
+  const user = await requireUser(req, env)
+  const admissionId = Number(params.id)
+  await ensureAdmissionOwned(env, user.id, admissionId)
+
+  const attRes = await env.DB.prepare('SELECT r2_key FROM hospital_attachments WHERE admission_id = ? AND user_id = ?')
+    .bind(admissionId, user.id)
+    .all<{ r2_key: string }>()
+  const keys = (attRes.results || []).map(r => r.r2_key)
+  await cleanupR2Keys(env, user.id, keys)
+
+  // 同步清空该住院周期内记录中的 attachments 引用
+  const entryRes = await env.DB.prepare('SELECT * FROM hospital_entries WHERE admission_id = ? AND user_id = ?')
+    .bind(admissionId, user.id)
+    .all<EntryRow>()
+  const ts = now()
+  for (const row of entryRes.results || []) {
+    try {
+      const payload = await decryptRow<Record<string, unknown>>(env, user.id, row.data)
+      if (Array.isArray(payload.attachments) && payload.attachments.length > 0) {
+        payload.attachments = []
+        const cipher = await encryptJson(env.VAULT_KEY, user.id, payload)
+        await env.DB.prepare('UPDATE hospital_entries SET data = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+          .bind(cipher, ts, row.id, user.id)
+          .run()
+      }
+    }
+    catch {}
+  }
+
+  return { purged: keys.length }
 }
