@@ -15,6 +15,7 @@ import * as calendar from './calendar'
 import * as dns from './dns'
 import * as files from './files'
 import * as hospital from './hospital'
+import * as images from './images'
 import { ApiError, fail, now, ok } from './lib'
 import * as network from './network'
 import * as notes from './notes'
@@ -202,6 +203,11 @@ route('GET', '/api/files/:code', files.getFileInfo)
 route('GET', '/api/files/:code/download', files.downloadFile)
 route('DELETE', '/api/files/:code', files.deleteFile)
 
+route('GET', '/api/images', images.listImages)
+route('POST', '/api/images', images.uploadImage)
+route('PUT', '/api/images/:code', images.updateImage)
+route('DELETE', '/api/images/:code', images.deleteImage)
+
 route('GET', '/api/rates', rates.getRates)
 route('GET', '/api/whois', whois.whois)
 
@@ -242,6 +248,7 @@ async function handleApi(req: Request, env: Env, pathname: string) {
 async function cleanup(env: Env) {
   const t = now()
   const removedFiles = await files.cleanupExpiredFiles(env)
+  const removedImages = await images.cleanupExpiredImages(env)
   await notes.cleanupNoteVersions(env)
   await todo.cleanupTodos(env)
   await subscription.advanceDueAutoRenewals(env)
@@ -255,8 +262,8 @@ async function cleanup(env: Env) {
     env.DB.prepare('DELETE FROM cache WHERE expires_at <= ?').bind(t - 86400),
     env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(t),
   ])
-  if (removedFiles)
-    console.log(`定时清理：删除过期文件 ${removedFiles} 个`)
+  if (removedFiles || removedImages)
+    console.log(`定时清理：删除过期文件 ${removedFiles} 个、过期图片 ${removedImages} 张`)
   if (reminded)
     console.log(`提醒：发出 ${reminded} 条`)
 }
@@ -286,6 +293,17 @@ export default {
     if (raw && (req.method === 'GET' || req.method === 'HEAD')) {
       try {
         return await paste.rawPaste(req, env, decodeURIComponent(raw[1]))
+      }
+      catch (e) {
+        console.error(e)
+        return new Response('服务暂时不可用', { status: 500 })
+      }
+    }
+    // 图床公开外链：/i/<code> 或 /i/<code>.<ext>
+    const img = pathname.match(/^\/i\/([^/]+)$/)
+    if (img && (req.method === 'GET' || req.method === 'HEAD')) {
+      try {
+        return await images.serveImage(req, env, ctx, decodeURIComponent(img[1]))
       }
       catch (e) {
         console.error(e)
