@@ -1,3 +1,4 @@
+import { useAppStore } from '@/store/app'
 import { getEnvBaseUrl } from '@/utils'
 
 /**
@@ -15,8 +16,25 @@ export function getSiteOrigin() {
   // #endif
 }
 
+/** 对外分享使用的外链域名：若管理员配置了独立外链域名则优先使用，否则回退到当前站点域名 */
+export function getShareOrigin() {
+  try {
+    const origin = useAppStore().shareOrigin
+    if (origin)
+      return origin
+  }
+  catch {}
+  return getSiteOrigin()
+}
+
 /** 站内页面的 H5 访问地址（hash 路由），如 https://xxx/#/pages-tools/paste/index?code=ABC */
 export function getPageUrl(path: string) {
   const origin = getSiteOrigin()
+  return origin ? `${origin}/#${path}` : ''
+}
+
+/** 对外分享页面的 H5 访问地址（优先使用外链域名） */
+export function getSharePageUrl(path: string) {
+  const origin = getShareOrigin()
   return origin ? `${origin}/#${path}` : ''
 }

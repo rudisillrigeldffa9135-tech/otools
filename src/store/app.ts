@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { getPublicSiteConfig } from '@/api/site'
 
 export type ThemeMode = 'light' | 'dark' | 'auto'
 
@@ -19,6 +20,8 @@ export const useAppStore = defineStore(
   () => {
     const themeMode = ref<ThemeMode>('auto')
     const systemTheme = ref(getSystemTheme())
+    const adminOrigin = ref('')
+    const shareOrigin = ref('')
 
     const isDark = computed(() =>
       themeMode.value === 'auto' ? systemTheme.value === 'dark' : themeMode.value === 'dark',
@@ -36,11 +39,36 @@ export const useAppStore = defineStore(
       systemTheme.value = theme || getSystemTheme()
     }
 
-    return { themeMode, isDark, setThemeMode, toggleDark, syncSystemTheme }
+    function setSiteConfig(cfg: { adminOrigin?: string, shareOrigin?: string }) {
+      adminOrigin.value = cfg.adminOrigin || ''
+      shareOrigin.value = cfg.shareOrigin || ''
+    }
+
+    async function fetchSiteConfig() {
+      try {
+        const cfg = await getPublicSiteConfig()
+        setSiteConfig(cfg)
+      }
+      catch {
+        // 忽略启动期网络异常，保留本地缓存
+      }
+    }
+
+    return {
+      themeMode,
+      isDark,
+      adminOrigin,
+      shareOrigin,
+      setThemeMode,
+      toggleDark,
+      syncSystemTheme,
+      setSiteConfig,
+      fetchSiteConfig,
+    }
   },
   {
     persist: {
-      paths: ['themeMode'],
+      paths: ['themeMode', 'adminOrigin', 'shareOrigin'],
     },
   },
 )

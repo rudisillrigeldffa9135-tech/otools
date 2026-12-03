@@ -5,7 +5,7 @@ import dayjs from 'dayjs'
 import { createLink, deleteLink, listLinks, updateLink } from '@/api/shortlink'
 import { useUserStore } from '@/store/user'
 import { copyText, toast } from '@/utils/common'
-import { getSiteOrigin } from '@/utils/site'
+import { getShareOrigin } from '@/utils/site'
 import QrPopup from '../qrcode/components/qr-popup.vue'
 import { EXPIRE_OPTIONS, expiresAtOf, linkStatus, matchLink, validateCode, validateTarget } from './utils'
 
@@ -19,7 +19,7 @@ const isAdmin = computed(() => userStore.userInfo.role === 'admin')
 const nowSec = () => Math.floor(Date.now() / 1000)
 
 /** 短链前缀，仅用于输入自定义后缀时预览；真实短链以服务端返回为准 */
-const shortPrefix = `${getSiteOrigin()}/s/`
+const shortPrefix = computed(() => `${getShareOrigin()}/s/`)
 
 /* ---------------- 列表状态 ---------------- */
 

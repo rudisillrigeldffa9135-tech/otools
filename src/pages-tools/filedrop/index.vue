@@ -3,7 +3,7 @@ import type { IFileInfo, IFileSummary } from '@/api/files'
 import { absoluteApiUrl, authHeader, deleteFile, FILE_TTLS, getFileInfo, listFiles, MAX_CUSTOM_TTL, MAX_FILE_SIZE, MAX_MP_FILE_SIZE, MIN_CUSTOM_TTL, uploadUrl } from '@/api/files'
 import { isLoggedIn, LOGIN_PAGE } from '@/router/auth'
 import { copyText, toast } from '@/utils/common'
-import { getPageUrl } from '@/utils/site'
+import { getSharePageUrl } from '@/utils/site'
 import QrPopup from '../qrcode/components/qr-popup.vue'
 
 definePage({
@@ -61,7 +61,7 @@ function prettyCode(code: string) {
 }
 
 function linkOf(code: string) {
-  return getPageUrl(`${PAGE_PATH}?code=${code}`)
+  return getSharePageUrl(`${PAGE_PATH}?code=${code}`)
 }
 
 /** 按扩展名 / 类型选图标 */

@@ -6,7 +6,7 @@ import { createNote, deleteNote, getNote, listFolders, listNotes, shareNote, uns
 import { copyText, toast } from '@/utils/common'
 import { userKey } from '@/utils/user-storage'
 import { createTodo } from '@/api/todo'
-import { getPageUrl } from '@/utils/site'
+import { getSharePageUrl } from '@/utils/site'
 import QrView from '../qrcode/components/qr-view.vue'
 import MdView from './components/md-view.vue'
 import NoteFolders from './components/note-folders.vue'
@@ -454,7 +454,7 @@ const SHARE_TTLS: { value: ShareTtl, label: string }[] = [
 ]
 
 function shareLink(code?: string | null) {
-  return code ? getPageUrl(`/pages-tools/notes/share?c=${code}`) : ''
+  return code ? getSharePageUrl(`/pages-tools/notes/share?c=${code}`) : ''
 }
 
 /** 访问密码 */

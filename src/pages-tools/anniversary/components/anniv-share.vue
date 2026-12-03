@@ -4,7 +4,7 @@ import type { IAnnivShare } from '@/api/anniversary'
 import dayjs from 'dayjs'
 import { getAnnivShare, shareAnniversary, unshareAnniversary } from '@/api/anniversary'
 import { copyText, toast } from '@/utils/common'
-import { getPageUrl } from '@/utils/site'
+import { getSharePageUrl } from '@/utils/site'
 import QrPopup from '../../qrcode/components/qr-popup.vue'
 
 const props = defineProps<{
@@ -31,7 +31,7 @@ const pwd = ref('')
 const busy = ref(false)
 const qrOpen = ref(false)
 
-const link = computed(() => meta.value?.shareCode ? getPageUrl(`/pages-tools/anniversary/share?c=${meta.value.shareCode}`) : '')
+const link = computed(() => meta.value?.shareCode ? getSharePageUrl(`/pages-tools/anniversary/share?c=${meta.value.shareCode}`) : '')
 const shareText = computed(() => meta.value?.sharePassword ? `${link.value}\n访问密码：${meta.value.sharePassword}` : link.value)
 const dirty = computed(() => !!meta.value?.shareCode && (pwdOn.value ? pwd.value.trim() : '') !== (meta.value?.sharePassword || ''))
 

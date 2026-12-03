@@ -9,6 +9,7 @@ import { useUserStore } from '@/store/user'
 import { tools } from '@/tools/registry'
 import { confirmDelete, toast } from '@/utils/common'
 import { promptInstall, pwaState } from '@/utils/pwa'
+import { getShareOrigin, getSiteOrigin } from '@/utils/site'
 
 definePage({
   style: {
@@ -23,17 +24,24 @@ const userStore = useUserStore()
 
 const user = computed(() => userStore.userInfo)
 const isAdmin = computed(() => user.value.role === 'admin')
+const displayAdminOrigin = computed(() => appStore.adminOrigin || getSiteOrigin() || '当前域名')
+const displayShareOrigin = computed(() => appStore.shareOrigin || `${getShareOrigin() || '当前域名'}（未分离）`)
 
 const remindSettings = ref<{ refresh: () => void }>()
 
 onShow(() => {
   // 同步最新的角色 / 昵称（可能被管理员修改过）
   userStore.fetchUserInfo().catch(() => {})
+  appStore.fetchSiteConfig()
   remindSettings.value?.refresh()
 })
 
 function goAdmin() {
   uni.navigateTo({ url: '/pages-admin/users/index' })
+}
+
+function goSiteSettings() {
+  uni.navigateTo({ url: '/pages-admin/site/index' })
 }
 
 function logout() {
@@ -170,6 +178,25 @@ const version = '1.0.0'
 
     <ot-panel title="外观">
       <ot-segmented v-model="themeMode" :options="themeOptions" />
+    </ot-panel>
+
+    <ot-panel title="站点设置">
+      <template v-if="isAdmin" #extra>
+        <text class="cursor-pointer text-xs text-blue-500" @click="goSiteSettings">
+          图形化配置
+        </text>
+      </template>
+      <view class="ot-row" @click="isAdmin && goSiteSettings()">
+        <text>管理域名</text>
+        <text class="max-w-60% truncate text-xs text-muted font-mono">{{ displayAdminOrigin }}</text>
+      </view>
+      <view class="ot-row" @click="isAdmin && goSiteSettings()">
+        <text>外链域名</text>
+        <view class="flex items-center gap-1.5">
+          <text class="max-w-52% truncate text-xs text-muted font-mono">{{ displayShareOrigin }}</text>
+          <view v-if="isAdmin" class="i-carbon-chevron-right text-muted" />
+        </view>
+      </view>
     </ot-panel>
 
     <ot-panel :title="`我的收藏 · ${toolStore.favorites.length}`">

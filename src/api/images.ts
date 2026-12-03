@@ -1,7 +1,7 @@
 import { http } from '@/http/http'
 import { useTokenStore } from '@/store/token'
 import { getEnvBaseUrl } from '@/utils'
-import { getSiteOrigin } from '@/utils/site'
+import { getShareOrigin } from '@/utils/site'
 
 export interface IImageSummary {
   code: string
@@ -48,12 +48,15 @@ export function deleteImage(code: string) {
   return http.delete<null>(`/images/${encodeURIComponent(code)}`)
 }
 
-/** 把 /i/<code>.<ext> 转成可直接外链访问的完整 URL */
+/** 把 /i/<code>.<ext> 转成可直接外链访问的完整 URL（优先使用外链域名） */
 export function imageUrl(urlPath: string) {
+  const origin = getShareOrigin()
+  if (origin)
+    return `${origin}${urlPath}`
   const base = getEnvBaseUrl() || ''
   if (/^https?:\/\//.test(base))
     return new URL(urlPath, base).href
-  return `${getSiteOrigin()}${urlPath}`
+  return urlPath
 }
 
 /** 上传接口地址（含 query），H5 XHR 直传使用 */

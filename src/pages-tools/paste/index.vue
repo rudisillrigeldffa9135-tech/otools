@@ -4,7 +4,7 @@ import dayjs from 'dayjs'
 import { createPaste, deletePaste, getPaste, listPastes } from '@/api/paste'
 import { isLoggedIn, LOGIN_PAGE } from '@/router/auth'
 import { copyText, toast } from '@/utils/common'
-import { getPageUrl, getSiteOrigin } from '@/utils/site'
+import { getShareOrigin, getSharePageUrl } from '@/utils/site'
 import QrPopup from '../qrcode/components/qr-popup.vue'
 
 definePage({
@@ -40,10 +40,10 @@ function prettyCode(code: string) {
 /** 分享链接：勾选了纯文本的打开 /r/<码>（整页只有原文），否则打开本页并自动提取 */
 function linkOf(item: Pick<IPasteSummary, 'code' | 'raw'>) {
   if (item.raw) {
-    const origin = getSiteOrigin()
+    const origin = getShareOrigin()
     return origin ? `${origin}/r/${item.code}` : ''
   }
-  return getPageUrl(`${PAGE_PATH}?code=${item.code}`)
+  return getSharePageUrl(`${PAGE_PATH}?code=${item.code}`)
 }
 
 function remainText(expiresAt: number | null) {

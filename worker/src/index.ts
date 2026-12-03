@@ -23,6 +23,7 @@ import * as notify from './notify'
 import * as paste from './paste'
 import * as rates from './rates'
 import * as shortlink from './shortlink'
+import * as site from './site'
 import * as subscription from './subscription'
 import * as todo from './todo'
 import * as vault from './vault'
@@ -60,6 +61,11 @@ route('POST', '/api/auth/login', auth.login)
 route('GET', '/api/auth/logout', auth.logout)
 route('GET', '/api/user/info', auth.userInfo)
 route('POST', '/api/user/password', auth.changePassword)
+
+route('GET', '/api/site/config', site.publicSiteConfig)
+route('GET', '/api/admin/site', site.getAdminSiteSettings)
+route('PUT', '/api/admin/site', site.updateAdminSiteSettings)
+route('POST', '/api/admin/site/probe', site.probeShareOrigin)
 
 route('GET', '/api/admin/users', admin.listUsers)
 route('POST', '/api/admin/users', admin.createUser)
@@ -274,7 +280,11 @@ export default {
   },
 
   async fetch(req, env, ctx) {
-    const { pathname } = new URL(req.url)
+    const url = new URL(req.url)
+    const { pathname } = url
+    const siteCfg = await site.getSiteConfig(env)
+    if (site.isShareHostRequest(url, siteCfg) && !site.isAllowedOnShareHost(req.method, pathname))
+      return fail(403, '外链域名仅限公开分享访问，请使用管理域名')
     if (pathname === '/api' || pathname.startsWith('/api/'))
       return handleApi(req, env, pathname)
     // 短链跳转：/s/<code>，允许末尾带一个斜杠
