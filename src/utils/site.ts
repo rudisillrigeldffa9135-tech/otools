@@ -38,3 +38,18 @@ export function getSharePageUrl(path: string) {
   const origin = getShareOrigin()
   return origin ? `${origin}/#${path}` : ''
 }
+
+/** 判断当前是否运行在“独立外链域名”上（此域名下仅允许公开分享页，禁止登录与后台管理） */
+export function isShareOnlyHost() {
+  // #ifdef H5
+  if (typeof document !== 'undefined' && document.querySelector('meta[name="ot-share-host"]')?.getAttribute('content') === '1')
+    return true
+  try {
+    const { shareOrigin, adminOrigin } = useAppStore()
+    if (shareOrigin && shareOrigin !== adminOrigin && typeof window !== 'undefined' && window.location.origin === shareOrigin)
+      return true
+  }
+  catch {}
+  // #endif
+  return false
+}

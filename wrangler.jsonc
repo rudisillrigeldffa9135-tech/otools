@@ -4,13 +4,14 @@
   "name": "otools",
   "main": "worker/src/index.ts",
   "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "observability": { "enabled": true },
-  // H5 构建产物作为静态资源；只有 /api/*（接口）、/s/*（短链跳转）、/r/*（快传纯文本）与 /i/*（图床外链）先进入 Worker，其余请求直接命中静态资源
+  // H5 构建产物作为静态资源；入口 HTML 与 /api/*、/s/*、/r/*、/i/* 先进入 Worker（支持双域名隔离），其余静态资源直接命中
   "assets": {
     "directory": "./dist/build/h5",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/s/*", "/r/*", "/i/*"]
+    "run_worker_first": ["/", "/index.html", "/api/*", "/s/*", "/r/*", "/i/*"]
   },
   "d1_databases": [
     {

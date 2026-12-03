@@ -2,12 +2,13 @@
 import type { IAuthStatus } from '@/api/login'
 import type { HttpError } from '@/http/types'
 import { getAuthStatus, login, register, setupAdmin } from '@/api/login'
-import { isLoggedIn } from '@/router/auth'
+import { isLoggedIn, SHARE_BLOCKED_PAGE } from '@/router/auth'
 import { useAppStore } from '@/store/app'
 import { useTokenStore } from '@/store/token'
 import { useUserStore } from '@/store/user'
 import { ensureDecodeURIComponent, HOME_PAGE } from '@/utils'
 import { toast } from '@/utils/common'
+import { isShareOnlyHost } from '@/utils/site'
 
 definePage({
   layout: false,
@@ -50,6 +51,10 @@ function goNext() {
 }
 
 onLoad(async (query) => {
+  if (isShareOnlyHost()) {
+    uni.reLaunch({ url: SHARE_BLOCKED_PAGE })
+    return
+  }
   const target = query?.redirect ? ensureDecodeURIComponent(query.redirect) : ''
   // 只接受站内页面路径，防止登录后被带到外部地址
   redirect.value = target.startsWith('/') && !target.startsWith('//') && !target.split('?')[0].includes(':') ? target : ''

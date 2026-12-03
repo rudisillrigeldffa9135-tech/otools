@@ -5,8 +5,10 @@
 import { useTokenStore } from '@/store/token'
 import { useUserStore } from '@/store/user'
 import { HOME_PAGE } from '@/utils'
+import { isShareOnlyHost } from '@/utils/site'
 
 export const LOGIN_PAGE = '/pages/login/index'
+export const SHARE_BLOCKED_PAGE = '/pages/share-blocked/index'
 
 /** 文本快传：未登录也能凭取件码提取（发送、查看自己的快传仍需登录） */
 export const PASTE_PAGE = '/pages-tools/paste/index'
@@ -16,7 +18,9 @@ export const NOTE_SHARE_PAGE = '/pages-tools/notes/share'
 export const ANNIV_SHARE_PAGE = '/pages-tools/anniversary/share'
 
 /** 无需登录即可访问的页面 */
-const PUBLIC_PAGES = [LOGIN_PAGE, PASTE_PAGE, FILEDROP_PAGE, NOTE_SHARE_PAGE, ANNIV_SHARE_PAGE]
+const PUBLIC_PAGES = [LOGIN_PAGE, SHARE_BLOCKED_PAGE, PASTE_PAGE, FILEDROP_PAGE, NOTE_SHARE_PAGE, ANNIV_SHARE_PAGE]
+/** 独立外链域名仅允许访问的页面（禁止登录页、首页与后台管理） */
+const SHARE_ALLOWED_PAGES = [SHARE_BLOCKED_PAGE, PASTE_PAGE, FILEDROP_PAGE, NOTE_SHARE_PAGE, ANNIV_SHARE_PAGE]
 const ADMIN_PREFIX = '/pages-admin/'
 
 export function isLoggedIn() {
@@ -40,6 +44,8 @@ function buildUrl(path: string, query?: Record<string, string>) {
  * @param path 以 '/' 开头的页面路径，H5 首页可能是 '/'
  */
 export function getAuthRedirect(path: string, query?: Record<string, string>) {
+  if (isShareOnlyHost())
+    return SHARE_ALLOWED_PAGES.includes(path) ? '' : SHARE_BLOCKED_PAGE
   if (PUBLIC_PAGES.includes(path))
     return ''
   if (!isLoggedIn()) {

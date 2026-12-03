@@ -137,6 +137,14 @@ export async function probeShareOrigin(req: Request, env: Env) {
         return { ok: true, status: 200, reason: '外链域名可公开访问，已正确指向当前 Worker' }
     }
 
+    if (res.status === 522) {
+      return {
+        ok: false,
+        status: 522,
+        reason: '连接超时（HTTP 522）：若刚绑定自定义域，请稍候等待生效，并确认 Cloudflare 中未同时配置冲突的 Workers Route（*域名/*）与 Custom Domain',
+      }
+    }
+
     return {
       ok: false,
       status: res.status,
@@ -180,4 +188,18 @@ export function isAllowedOnShareHost(method: string, pathname: string) {
   if (pathname === '/api' || pathname.startsWith('/api/'))
     return SHARE_API_PATTERNS.some(re => re.test(pathname))
   return true
+}
+
+/** 为外链域名的 SPA 入口 HTML 注入同步标记，防止渲染登录或管理界面 */
+export async function serveShareHtml(req: Request, env: Env) {
+  const res = await env.ASSETS.fetch(req)
+  const ct = res.headers.get('Content-Type') || ''
+  if (!ct.includes('text/html'))
+    return res
+  const html = await res.text()
+  const injected = html.replace(/<head([^>]*)>/i, '<head$1><meta name="ot-share-host" content="1">')
+  const headers = new Headers(res.headers)
+  headers.set('Cache-Control', 'no-store')
+  headers.delete('Content-Length')
+  return new Response(injected, { status: res.status, headers })
 }

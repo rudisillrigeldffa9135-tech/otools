@@ -320,6 +320,8 @@ export default {
         return new Response('服务暂时不可用', { status: 500 })
       }
     }
+    if (site.isShareHostRequest(url, siteCfg) && (pathname === '/' || pathname === '/index.html'))
+      return site.serveShareHtml(req, env)
     return env.ASSETS.fetch(req)
   },
 } satisfies ExportedHandler<Env>

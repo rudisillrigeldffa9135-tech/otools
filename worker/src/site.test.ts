@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { isAllowedOnShareHost, isShareHostRequest, normalizeOrigin } from './site'
+import { isAllowedOnShareHost, isShareHostRequest, normalizeOrigin, serveShareHtml } from './site'
 
 describe('normalizeOrigin', () => {
   it('规范化合法的 http/https Origin 并允许空值', () => {
@@ -49,5 +49,20 @@ describe('isAllowedOnShareHost', () => {
     expect(isAllowedOnShareHost('POST', '/api/auth/login')).toBe(false)
     expect(isAllowedOnShareHost('POST', '/api/images')).toBe(false)
     expect(isAllowedOnShareHost('DELETE', '/api/files/AB23CD')).toBe(false)
+  })
+})
+
+describe('serveShareHtml', () => {
+  it('为外链域名入口 HTML 注入 ot-share-host 标记并禁用缓存', async () => {
+    const fakeEnv = {
+      ASSETS: {
+        fetch: async () => new Response('<html><head><title>OTools</title></head><body></body></html>', {
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }),
+      },
+    } as any
+    const res = await serveShareHtml(new Request('https://s.example.com/'), fakeEnv)
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(await res.text()).toContain('<meta name="ot-share-host" content="1">')
   })
 })
