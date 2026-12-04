@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import { createUser, deleteUser, listUsers, updateUser } from '@/api/admin'
 import { useUserStore } from '@/store/user'
 import { toast } from '@/utils/common'
+import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 
 definePage({
   style: { navigationBarTitleText: '用户管理' },
@@ -37,18 +38,21 @@ function isSelf(u: IAdminUser) {
 /* ---------------- 新建 / 编辑 ---------------- */
 
 const showForm = ref(false)
+const showPassword = ref(false)
 const saving = ref(false)
 const editing = ref<IAdminUser>()
 const form = reactive({ username: '', nickname: '', password: '', role: 'user' as Role, disabled: false })
 
 function openCreate() {
   editing.value = undefined
+  showPassword.value = false
   Object.assign(form, { username: '', nickname: '', password: '', role: 'user', disabled: false })
   showForm.value = true
 }
 
 function openEdit(u: IAdminUser) {
   editing.value = u
+  showPassword.value = false
   Object.assign(form, { username: u.username, nickname: u.nickname, password: '', role: u.role, disabled: u.disabled })
   showForm.value = true
 }
@@ -171,7 +175,15 @@ function remove(u: IAdminUser) {
           {{ editing ? '重置密码' : '密码' }} <text v-if="!editing" class="text-red-500">*</text>
         </view>
         <view class="ot-user-form__field">
-          <input v-model="form.password" class="flex-1" password :placeholder="editing ? '留空则不修改' : '至少 8 位'" :maxlength="128">
+          <input
+            v-model="form.password" class="flex-1" :class="pwdMaskClass(!showPassword)"
+            :password="useNativePassword(!showPassword)" :placeholder="editing ? '留空则不修改' : '至少 8 位'" :maxlength="128"
+          >
+          <view
+            class="cursor-pointer pl-2 text-16px text-muted"
+            :class="showPassword ? 'i-carbon-view-off' : 'i-carbon-view'"
+            @click="showPassword = !showPassword"
+          />
         </view>
 
         <template v-if="!editing || !isSelf(editing)">

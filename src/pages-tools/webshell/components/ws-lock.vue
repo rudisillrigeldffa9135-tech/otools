@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 // 设置主密码 / 解锁
 import { toast } from '@/utils/common'
+import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import { data, resetAll, setup, unlock } from '../lib/store'
 
 const pwd = ref('')
@@ -80,13 +81,17 @@ function forgot() {
     <view class="ws-lock__form">
       <view class="ws-form__field">
         <input
-          v-model="pwd" class="min-w-0 flex-1" :password="!show" :placeholder="isSetup ? '主密码（至少 8 位）' : '主密码'"
+          v-model="pwd" class="min-w-0 flex-1" :class="pwdMaskClass(!show)" :password="useNativePassword(!show)"
+          :placeholder="isSetup ? '主密码（至少 8 位）' : '主密码'"
           :maxlength="128" :focus="true" confirm-type="done" @confirm="isSetup ? undefined : submit()"
         >
         <view class="ws-form__icon" :class="show ? 'i-carbon-view-off' : 'i-carbon-view'" @click="show = !show" />
       </view>
       <view v-if="isSetup" class="ws-form__field mt-2">
-        <input v-model="confirm" class="min-w-0 flex-1" :password="!show" placeholder="再次输入主密码" :maxlength="128" confirm-type="done" @confirm="submit">
+        <input
+          v-model="confirm" class="min-w-0 flex-1" :class="pwdMaskClass(!show)" :password="useNativePassword(!show)"
+          placeholder="再次输入主密码" :maxlength="128" confirm-type="done" @confirm="submit"
+        >
       </view>
       <view class="mt-3 flex items-center gap-2 text-13px text-main">
         <wd-switch v-model="remember" size="18px" />

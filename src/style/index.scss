@@ -136,4 +136,11 @@ html .wd-popup.wd-popup--center {
     transform: scale(0.8) !important;
   }
 }
+
+// H5 密码输入框用 CSS 遮罩替代原生 type="password"，避免触发手机安全键盘导致无法复制粘贴；
+// 仅作用于内部 <input class="uni-input-input">，避免将 .uni-input-placeholder 一并遮成圆点
+.ot-pwd-mask .uni-input-input,
+input.ot-pwd-mask {
+  -webkit-text-security: disc;
+}
 /* #endif */

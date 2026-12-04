@@ -8,6 +8,7 @@ import { useToolStore } from '@/store/tool'
 import { useUserStore } from '@/store/user'
 import { tools } from '@/tools/registry'
 import { confirmDelete, toast } from '@/utils/common'
+import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import { promptInstall, pwaState } from '@/utils/pwa'
 import { getShareOrigin, getSiteOrigin } from '@/utils/site'
 
@@ -60,11 +61,13 @@ function logout() {
 /* ---------------- 修改密码 ---------------- */
 
 const showPwd = ref(false)
+const showPwdText = ref(false)
 const savingPwd = ref(false)
 const pwdForm = reactive({ oldPassword: '', newPassword: '', confirm: '' })
 
 function openChangePassword() {
   Object.assign(pwdForm, { oldPassword: '', newPassword: '', confirm: '' })
+  showPwdText.value = false
   showPwd.value = true
 }
 
@@ -241,13 +244,27 @@ const version = '1.0.0'
           修改密码
         </view>
         <view class="ot-me__field">
-          <input v-model="pwdForm.oldPassword" class="flex-1" password placeholder="原密码" :maxlength="128">
+          <input
+            v-model="pwdForm.oldPassword" class="flex-1" :class="pwdMaskClass(!showPwdText)"
+            :password="useNativePassword(!showPwdText)" placeholder="原密码" :maxlength="128"
+          >
+          <view
+            class="cursor-pointer pl-2 text-16px text-muted"
+            :class="showPwdText ? 'i-carbon-view-off' : 'i-carbon-view'"
+            @click="showPwdText = !showPwdText"
+          />
         </view>
         <view class="ot-me__field">
-          <input v-model="pwdForm.newPassword" class="flex-1" password placeholder="新密码（至少 8 位）" :maxlength="128">
+          <input
+            v-model="pwdForm.newPassword" class="flex-1" :class="pwdMaskClass(!showPwdText)"
+            :password="useNativePassword(!showPwdText)" placeholder="新密码（至少 8 位）" :maxlength="128"
+          >
         </view>
         <view class="ot-me__field">
-          <input v-model="pwdForm.confirm" class="flex-1" password placeholder="确认新密码" :maxlength="128">
+          <input
+            v-model="pwdForm.confirm" class="flex-1" :class="pwdMaskClass(!showPwdText)"
+            :password="useNativePassword(!showPwdText)" placeholder="确认新密码" :maxlength="128"
+          >
         </view>
         <view class="mt-2 text-12px text-muted">
           修改后其他设备上的登录将失效。

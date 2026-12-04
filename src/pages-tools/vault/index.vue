@@ -4,6 +4,7 @@ import type { IVaultForm, IVaultItem, IVaultSummary } from '@/api/vault'
 import dayjs from 'dayjs'
 import { createVaultItem, deleteVaultItem, getVaultItem, listVault, updateVaultItem } from '@/api/vault'
 import { copyText, getRandomInts, toast } from '@/utils/common'
+import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import { formatCode, parseTotp, totp } from './totp'
 import { findDuplicate, groupBySite, hostOf, initialOf, matchKeyword, normalizeUrl, passwordStrength } from './utils'
 
@@ -534,9 +535,13 @@ function remove(item: IVaultSummary) {
         </view>
         <view class="ot-vault__field">
           <input
-            v-model="form.password" class="ot-mono min-w-0 flex-1" placeholder="密码"
-            :password="!showFormPassword" :maxlength="1000"
+            v-model="form.password" class="ot-mono min-w-0 flex-1" :class="pwdMaskClass(!showFormPassword)"
+            placeholder="密码" :password="useNativePassword(!showFormPassword)" :maxlength="1000"
           >
+          <view
+            v-if="form.password" class="i-carbon-copy ot-vault__btn" title="复制密码"
+            @click="copyText(form.password)"
+          />
           <view
             class="ot-vault__btn" :class="showFormPassword ? 'i-carbon-view-off' : 'i-carbon-view'"
             @click="showFormPassword = !showFormPassword"

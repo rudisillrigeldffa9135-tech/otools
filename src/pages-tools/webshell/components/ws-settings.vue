@@ -5,6 +5,7 @@ import type { Settings } from '../lib/types'
 import dayjs from 'dayjs'
 import { listWebshellSessions } from '@/api/webshell'
 import { toast } from '@/utils/common'
+import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import { formatBytes } from '../lib/monitor'
 import { closeAll } from '../lib/sessions'
 import { changePassword, data, remove, resetAll, saveSettings, toggleRemember } from '../lib/store'
@@ -31,6 +32,7 @@ const LOCKS = [0, 5, 15, 30, 60, 240]
 const log = ref<IWebshellSession[]>([])
 const logLoading = ref(false)
 const pwd = ref({ old: '', next: '', confirm: '', busy: false })
+const showPwd = ref(false)
 
 watch([open, tab], async ([o, t]) => {
   if (o && t === 'log') {
@@ -235,13 +237,23 @@ function duration(s: IWebshellSession) {
           修改主密码
         </view>
         <view class="ws-form__field">
-          <input v-model="pwd.old" class="min-w-0 flex-1" password placeholder="当前主密码" :maxlength="128">
+          <input
+            v-model="pwd.old" class="min-w-0 flex-1" :class="pwdMaskClass(!showPwd)"
+            :password="useNativePassword(!showPwd)" placeholder="当前主密码" :maxlength="128"
+          >
+          <view class="ws-form__icon" :class="showPwd ? 'i-carbon-view-off' : 'i-carbon-view'" @click="showPwd = !showPwd" />
         </view>
         <view class="ws-form__field mt-2">
-          <input v-model="pwd.next" class="min-w-0 flex-1" password placeholder="新主密码（至少 8 位）" :maxlength="128">
+          <input
+            v-model="pwd.next" class="min-w-0 flex-1" :class="pwdMaskClass(!showPwd)"
+            :password="useNativePassword(!showPwd)" placeholder="新主密码（至少 8 位）" :maxlength="128"
+          >
         </view>
         <view class="ws-form__field mt-2">
-          <input v-model="pwd.confirm" class="min-w-0 flex-1" password placeholder="再次输入新主密码" :maxlength="128">
+          <input
+            v-model="pwd.confirm" class="min-w-0 flex-1" :class="pwdMaskClass(!showPwd)"
+            :password="useNativePassword(!showPwd)" placeholder="再次输入新主密码" :maxlength="128"
+          >
         </view>
         <wd-button size="small" custom-class="mt-2" :loading="pwd.busy" @click="submitPassword">
           修改主密码

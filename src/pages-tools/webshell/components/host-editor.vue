@@ -2,6 +2,7 @@
 // 新建 / 编辑服务器
 import type { Host } from '../lib/types'
 import { toast } from '@/utils/common'
+import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import { data, remove, save } from '../lib/store'
 import { emptyHost, HOST_COLORS, hostLabel } from '../lib/types'
 import { parseHostInput } from '../lib/util'
@@ -215,7 +216,10 @@ function del() {
           <input v-model="form.cfClientId" class="ot-mono min-w-0 flex-1" placeholder="Client ID（xxxx.access）" :maxlength="200">
         </view>
         <view class="ws-form__field mt-2">
-          <input v-model="form.cfClientSecret" class="ot-mono min-w-0 flex-1" :password="!showSecret" placeholder="Client Secret" :maxlength="500">
+          <input
+            v-model="form.cfClientSecret" class="ot-mono min-w-0 flex-1" :class="pwdMaskClass(!showSecret)"
+            :password="useNativePassword(!showSecret)" placeholder="Client Secret" :maxlength="500"
+          >
           <view class="ws-form__icon" :class="showSecret ? 'i-carbon-view-off' : 'i-carbon-view'" @click="showSecret = !showSecret" />
         </view>
         <view v-if="!form.cfClientId && !form.cfClientSecret" class="ws-form__warn">
@@ -270,7 +274,10 @@ function del() {
           {{ form.auth === 'interactive' ? '密码（可选，用于自动回答密码提示）' : '密码' }}
         </view>
         <view class="ws-form__field">
-          <input v-model="form.password" class="ot-mono min-w-0 flex-1" :password="!showPwd" placeholder="不填则每次连接时询问" :maxlength="256">
+          <input
+            v-model="form.password" class="ot-mono min-w-0 flex-1" :class="pwdMaskClass(!showPwd)"
+            :password="useNativePassword(!showPwd)" placeholder="不填则每次连接时询问" :maxlength="256"
+          >
           <view class="ws-form__icon" :class="showPwd ? 'i-carbon-view-off' : 'i-carbon-view'" @click="showPwd = !showPwd" />
         </view>
         <view v-if="form.auth === 'interactive'" class="mt-1 text-12px text-muted">

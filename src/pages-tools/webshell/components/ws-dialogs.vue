@@ -1,14 +1,17 @@
 <script lang="ts" setup>
 // 连接过程中的对话框：确认主机密钥（首次连接 / 密钥变化）、键盘交互认证（动态口令等）
 import { copyText } from '@/utils/common'
+import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import { dialogs } from '../lib/dialogs'
 import { hostLabel } from '../lib/types'
 
 const current = computed(() => dialogs[0])
 const answers = ref<string[]>([])
+const revealed = ref<boolean[]>([])
 
 watch(current, (d) => {
   answers.value = d?.type === 'prompt' ? d.req.questions.map(() => '') : []
+  revealed.value = d?.type === 'prompt' ? d.req.questions.map(() => false) : []
 })
 
 const open = computed({
@@ -118,9 +121,16 @@ function submitPrompt() {
           </view>
           <view class="ws-form__field">
             <input
-              v-model="answers[i]" class="ot-mono min-w-0 flex-1" :password="!q.echo" :focus="i === 0"
+              v-model="answers[i]" class="ot-mono min-w-0 flex-1"
+              :class="pwdMaskClass(!q.echo && !revealed[i])"
+              :password="useNativePassword(!q.echo && !revealed[i])" :focus="i === 0"
               confirm-type="done" @confirm="i === current.req.questions.length - 1 && submitPrompt()"
             >
+            <view
+              v-if="!q.echo" class="ws-form__icon"
+              :class="revealed[i] ? 'i-carbon-view-off' : 'i-carbon-view'"
+              @click="revealed[i] = !revealed[i]"
+            />
           </view>
         </view>
         <view class="mt-4 flex justify-end gap-2">

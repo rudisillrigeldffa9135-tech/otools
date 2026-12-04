@@ -4,6 +4,7 @@ import type { ISharedNote } from '@/api/notes'
 import dayjs from 'dayjs'
 import { getSharedNote } from '@/api/notes'
 import { copyText } from '@/utils/common'
+import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import MdView from './components/md-view.vue'
 
 definePage({
@@ -18,6 +19,7 @@ let code = ''
 /** 需要访问密码时显示输入框 */
 const needPassword = ref(false)
 const password = ref('')
+const showPwd = ref(false)
 const passwordError = ref('')
 const checking = ref(false)
 
@@ -107,9 +109,15 @@ onLoad(async (query) => {
       <text class="mt-3 text-15px text-main">这条分享需要访问密码</text>
       <view class="ot-ns__pwd">
         <input
-          v-model="password" class="ot-mono min-w-0 flex-1 text-15px" password placeholder="输入访问密码"
+          v-model="password" class="ot-mono min-w-0 flex-1 text-15px" :class="pwdMaskClass(!showPwd)"
+          :password="useNativePassword(!showPwd)" placeholder="输入访问密码"
           :maxlength="32" confirm-type="done" @confirm="submitPassword"
         >
+        <view
+          class="cursor-pointer px-1 text-16px text-muted"
+          :class="showPwd ? 'i-carbon-view-off' : 'i-carbon-view'"
+          @click="showPwd = !showPwd"
+        />
         <wd-button size="small" :loading="checking" @click="submitPassword">
           查看
         </wd-button>

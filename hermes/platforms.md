@@ -38,6 +38,7 @@ import { h5Api } from '@/utils/h5'
 |--------|------|------|
 | devServer 代理(`VITE_APP_PROXY_*`) | src/http/interceptor.ts | 仅 H5 dev 生效;非 H5 端 dev 也是 build command,无代理 |
 | `responseType: 'json'` | src/http/http.ts | 用 `#ifndef MP-WEIXIN` 包裹,微信小程序不支持 |
+| 密码输入遮罩(`.ot-pwd-mask`) | src/utils/password-input.ts / src/style/index.scss | H5 端用 CSS `-webkit-text-security: disc` 替代原生 `password` 属性,避免触发手机安全键盘无法复制粘贴;非 H5 端保留原生 `:password` |
 | eruda 调试面板 | vite.config.ts | 仅 H5 development |
 | 打包分析 visualizer | vite.config.ts | 仅 H5 production,产物在 `node_modules/.cache/visualizer/stats.html` |
 | 自动打开开发者工具 | scripts/open-dev-tools.js | mp-weixin / mp-alipay / mp-lark 构建后自动打开对应工具;上传脚本用 `SKIP_OPEN_DEVTOOLS=true` 跳过 |

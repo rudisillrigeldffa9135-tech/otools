@@ -3,6 +3,7 @@
 import type { SshKey } from '../lib/types'
 import dayjs from 'dayjs'
 import { copyText, toast } from '@/utils/common'
+import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import { getConn, sessions } from '../lib/sessions'
 import { loadSsh } from '../lib/ssh'
 import { data, remove, save } from '../lib/store'
@@ -13,6 +14,7 @@ const open = defineModel<boolean>({ required: true })
 type Mode = 'list' | 'generate' | 'import'
 const mode = ref<Mode>('list')
 const busy = ref(false)
+const showPass = ref(false)
 const gen = ref({ name: '', type: 'ed25519' as 'ed25519' | 'rsa' | 'ecdsa' })
 const imp = ref({ name: '', pem: '', passphrase: '', needPass: false })
 
@@ -258,7 +260,11 @@ function keyMenu(k: SshKey) {
             私钥密码
           </view>
           <view class="ws-form__field">
-            <input v-model="imp.passphrase" class="ot-mono min-w-0 flex-1" password placeholder="生成私钥时设置的密码" :maxlength="200">
+            <input
+              v-model="imp.passphrase" class="ot-mono min-w-0 flex-1" :class="pwdMaskClass(!showPass)"
+              :password="useNativePassword(!showPass)" placeholder="生成私钥时设置的密码" :maxlength="200"
+            >
+            <view class="ws-form__icon" :class="showPass ? 'i-carbon-view-off' : 'i-carbon-view'" @click="showPass = !showPass" />
           </view>
         </template>
         <view v-else class="ws-form__link mt-2 text-12px" @click="imp.needPass = true">

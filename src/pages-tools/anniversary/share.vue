@@ -3,6 +3,7 @@
 import type { ISharedAnniversary } from '@/api/anniversary'
 import { getSharedAnniversary } from '@/api/anniversary'
 import { absoluteApiUrl } from '@/api/files'
+import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import { today as localToday, weekday } from '../datecalc/date'
 import { describeDate } from './calc'
 import { countdownParts, displayOf } from './display'
@@ -18,6 +19,7 @@ const loading = ref(true)
 const error = ref('')
 const needPassword = ref(false)
 const password = ref('')
+const showPwd = ref(false)
 const passwordError = ref('')
 const checking = ref(false)
 const nowMs = ref(Date.now())
@@ -139,7 +141,16 @@ onUnload(() => clearInterval(ticker))
       <view class="i-carbon-locked text-40px text-muted" />
       <text class="mt-3 text-15px text-main">这条分享需要访问密码</text>
       <view class="ot-ash__pwd">
-        <input v-model="password" class="ot-mono min-w-0 flex-1 text-15px" password placeholder="输入访问密码" :maxlength="32" confirm-type="done" @confirm="submitPassword">
+        <input
+          v-model="password" class="ot-mono min-w-0 flex-1 text-15px" :class="pwdMaskClass(!showPwd)"
+          :password="useNativePassword(!showPwd)" placeholder="输入访问密码" :maxlength="32"
+          confirm-type="done" @confirm="submitPassword"
+        >
+        <view
+          class="cursor-pointer px-1 text-16px text-muted"
+          :class="showPwd ? 'i-carbon-view-off' : 'i-carbon-view'"
+          @click="showPwd = !showPwd"
+        />
         <wd-button size="small" :loading="checking" @click="submitPassword">
           查看
         </wd-button>
