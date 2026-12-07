@@ -8,7 +8,6 @@ import { useTokenStore } from '@/store/token'
 import { useUserStore } from '@/store/user'
 import { ensureDecodeURIComponent, HOME_PAGE } from '@/utils'
 import { toast } from '@/utils/common'
-import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import { isShareOnlyHost } from '@/utils/site'
 
 definePage({
@@ -191,8 +190,7 @@ async function submit() {
             <view class="ot-login__field" :class="{ 'is-focused': focused === 'password' }">
               <view class="i-carbon-locked ot-login__icon" />
               <input
-                v-model="form.password" class="ot-login__input" :class="pwdMaskClass(!showPassword)"
-                :password="useNativePassword(!showPassword)"
+                v-model="form.password" class="ot-login__input" :password="!showPassword"
                 :placeholder="isCreate ? '至少 8 位' : '请输入密码'"
                 placeholder-class="ot-login__placeholder" :maxlength="128" confirm-type="done"
                 @focus="focused = 'password'" @blur="focused = ''" @confirm="submit"
@@ -211,8 +209,7 @@ async function submit() {
             <view class="ot-login__field" :class="{ 'is-focused': focused === 'confirm' }">
               <view class="i-carbon-locked ot-login__icon" />
               <input
-                v-model="form.confirm" class="ot-login__input" :class="pwdMaskClass(!showPassword)"
-                :password="useNativePassword(!showPassword)" placeholder="再输入一次密码"
+                v-model="form.confirm" class="ot-login__input" :password="!showPassword" placeholder="再输入一次密码"
                 placeholder-class="ot-login__placeholder" :maxlength="128" confirm-type="done"
                 @focus="focused = 'confirm'" @blur="focused = ''" @confirm="submit"
               >

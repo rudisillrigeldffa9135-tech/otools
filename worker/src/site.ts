@@ -177,6 +177,8 @@ const SHARE_API_PATTERNS = [
   /^\/api\/pastes\/[^/]+$/,
   /^\/api\/shared\/notes\/[^/]+$/,
   /^\/api\/shared\/anniversaries\/[^/]+$/,
+  /^\/api\/shared\/drive\/[^/]+$/,
+  /^\/api\/shared\/drive\/[^/]+\/download$/,
   /^\/api\/anniv-bg\/[^/]+$/,
   /^\/api\/cal\/[^/]+$/,
 ]

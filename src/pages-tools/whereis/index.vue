@@ -255,6 +255,8 @@ function removeAsset(item: IAsset) {
 
 /* ---------------- 平台账号 CRUD ---------------- */
 
+const showManageModal = ref(false)
+
 function openCreateAccount(defaultSubjectId?: number | null) {
   editingAccountId.value = null
   accountForm.platform = ''
@@ -262,6 +264,16 @@ function openCreateAccount(defaultSubjectId?: number | null) {
   accountForm.loginUrl = ''
   accountForm.icon = 'i-carbon-cloud'
   accountForm.subjectId = defaultSubjectId !== undefined ? defaultSubjectId : (subjects.value[0]?.id || null)
+  showAccountModal.value = true
+}
+
+function openEditAccount(acc: IAccount) {
+  editingAccountId.value = acc.id
+  accountForm.platform = acc.platform
+  accountForm.accountName = acc.accountName || ''
+  accountForm.loginUrl = acc.loginUrl || ''
+  accountForm.icon = acc.icon || 'i-carbon-cloud'
+  accountForm.subjectId = acc.subjectId ?? null
   showAccountModal.value = true
 }
 
@@ -306,6 +318,8 @@ function removeAccount(acc: IAccount) {
     try {
       await deleteAccount(acc.id)
       toast('平台已删除', 'success')
+      if (editingAccountId.value === acc.id)
+        showAccountModal.value = false
       await loadData(true)
     }
     catch {}
@@ -318,8 +332,19 @@ function openCreateSubject() {
   editingSubjectId.value = null
   subjectForm.type = 'phone'
   subjectForm.name = ''
+  subjectForm.maskedValue = ''
   rawSubjectValue.value = ''
   subjectForm.secretData = ''
+  showSubjectModal.value = true
+}
+
+function openEditSubject(subj: ISubject) {
+  editingSubjectId.value = subj.id
+  subjectForm.type = subj.type
+  subjectForm.name = subj.name
+  subjectForm.maskedValue = subj.maskedValue
+  rawSubjectValue.value = ''
+  subjectForm.secretData = subj.secretData || ''
   showSubjectModal.value = true
 }
 
@@ -329,7 +354,7 @@ async function saveSubject() {
 
   const masked = rawSubjectValue.value.trim()
     ? maskSensitive(subjectForm.type, rawSubjectValue.value.trim())
-    : subjectForm.name.trim()
+    : (editingSubjectId.value && subjectForm.maskedValue ? subjectForm.maskedValue : subjectForm.name.trim())
 
   const data: ISubjectForm = {
     type: subjectForm.type,
@@ -360,6 +385,8 @@ function removeSubject(subj: ISubject) {
     try {
       await deleteSubject(subj.id)
       toast('主体已删除', 'success')
+      if (editingSubjectId.value === subj.id)
+        showSubjectModal.value = false
       await loadData(true)
     }
     catch {}
@@ -503,12 +530,19 @@ async function seedSampleData() {
             :options="VIEW_OPTIONS"
             size="small"
           />
-          <view class="flex items-center gap-2">
+          <view class="flex flex-wrap items-center gap-2">
             <wd-button size="small" plain @click="openCreateAccount()">
               + 平台账号
             </wd-button>
             <wd-button size="small" plain @click="openCreateSubject()">
               + 根主体
+            </wd-button>
+            <wd-button
+              v-if="accounts.length || subjects.length"
+              size="small" type="info" plain
+              @click="showManageModal = true"
+            >
+              管理 ({{ subjects.length }}/{{ accounts.length }})
             </wd-button>
           </view>
         </view>
@@ -539,26 +573,47 @@ async function seedSampleData() {
     </ot-panel>
 
     <!-- 加载中 -->
-    <view v-if="loading && !assets.length" class="py-12 text-center text-13px text-muted">
+    <view v-if="loading && !assets.length && !accounts.length && !subjects.length" class="py-12 text-center text-13px text-muted">
       正在同步云端归属图谱…
     </view>
 
-    <!-- 空状态 -->
-    <ot-panel v-else-if="filteredAssets.length === 0">
+    <!-- 空状态：正向视图无资产 -->
+    <ot-panel v-else-if="viewMode === 'asset' && filteredAssets.length === 0">
       <view class="flex flex-col items-center gap-3 py-10">
         <view class="i-carbon-query text-48px text-muted" />
         <view class="text-15px text-main font-600">
           {{ keyword ? '未搜到匹配的资产归属' : '还没有添加任何资产归属' }}
         </view>
         <view class="max-w-320px text-center text-12px text-muted">
-          {{ keyword ? '试试搜平台名、手机号后四位或标签' : '工作生活中想要使用 C 却记不清属于哪个账号？立即记录，随时秒搜。' }}
+          {{ keyword ? '试试搜平台名、手机号后四位或标签' : (accounts.length || subjects.length ? '已有平台账号或根主体，可继续添加资产，或点击「管理」/「查绑定」编辑删除。' : '工作生活中想要使用 C 却记不清属于哪个账号？立即记录，随时秒搜。') }}
         </view>
-        <view v-if="!keyword" class="mt-2 flex gap-3">
+        <view v-if="!keyword" class="mt-2 flex flex-wrap justify-center gap-2">
           <wd-button size="small" type="primary" @click="openCreateAsset()">
             添加第一笔资产
           </wd-button>
-          <wd-button size="small" plain @click="seedSampleData()">
+          <wd-button v-if="accounts.length || subjects.length" size="small" plain @click="showManageModal = true">
+            管理主体与账号
+          </wd-button>
+          <wd-button v-else size="small" plain @click="seedSampleData()">
             导入演示样例体验
+          </wd-button>
+        </view>
+      </view>
+    </ot-panel>
+
+    <!-- 空状态：反向视图无主体且无账号 -->
+    <ot-panel v-else-if="viewMode === 'subject' && subjectGroups.length === 0">
+      <view class="flex flex-col items-center gap-3 py-10">
+        <view class="i-carbon-user-identification text-48px text-muted" />
+        <view class="text-15px text-main font-600">
+          还没有添加任何根主体或平台账号
+        </view>
+        <view class="mt-2 flex gap-2">
+          <wd-button size="small" plain @click="openCreateSubject()">
+            + 根主体
+          </wd-button>
+          <wd-button size="small" plain @click="openCreateAccount()">
+            + 平台账号
           </wd-button>
         </view>
       </view>
@@ -716,7 +771,18 @@ async function seedSampleData() {
             <wd-tag size="small" type="primary" plain>
               {{ grp.totalAssetsCount }} 项资产
             </wd-tag>
-            <view v-if="grp.subject" class="i-carbon-trash-can cursor-pointer text-14px text-muted hover:text-rose-500" @click="removeSubject(grp.subject)" />
+            <view
+              v-if="grp.subject"
+              class="i-carbon-edit cursor-pointer text-14px text-muted hover:text-blue-500"
+              title="编辑主体"
+              @click="openEditSubject(grp.subject)"
+            />
+            <view
+              v-if="grp.subject"
+              class="i-carbon-trash-can cursor-pointer text-14px text-muted hover:text-rose-500"
+              title="删除主体"
+              @click="removeSubject(grp.subject)"
+            />
           </view>
         </view>
 
@@ -738,7 +804,8 @@ async function seedSampleData() {
               </view>
               <view class="flex items-center gap-2 text-11px text-muted">
                 <text class="cursor-pointer hover:text-blue-500" @click="openCreateAsset(accGroup.account.id)">+ 挂载资产</text>
-                <text class="cursor-pointer hover:text-rose-500" @click="removeAccount(accGroup.account)">删除平台</text>
+                <text class="cursor-pointer hover:text-blue-500" @click="openEditAccount(accGroup.account)">编辑</text>
+                <text class="cursor-pointer hover:text-rose-500" @click="removeAccount(accGroup.account)">删除</text>
               </view>
             </view>
 
@@ -907,7 +974,7 @@ async function seedSampleData() {
     >
       <view class="p-4">
         <view class="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-          <text class="text-16px text-main font-600">新建/管理平台账号</text>
+          <text class="text-16px text-main font-600">{{ editingAccountId ? '编辑平台账号' : '新建平台账号' }}</text>
           <view class="i-carbon-close cursor-pointer text-18px text-muted" @click="showAccountModal = false" />
         </view>
 
@@ -997,6 +1064,13 @@ async function seedSampleData() {
         </view>
 
         <view class="mt-4 flex gap-2 pt-2">
+          <wd-button
+            v-if="editingAccountId && accountMap.get(editingAccountId)"
+            type="error" plain
+            @click="removeAccount(accountMap.get(editingAccountId)!)"
+          >
+            删除
+          </wd-button>
           <wd-button class="flex-1" plain @click="showAccountModal = false">
             取消
           </wd-button>
@@ -1015,7 +1089,7 @@ async function seedSampleData() {
     >
       <view class="p-4">
         <view class="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-          <text class="text-16px text-main font-600">添加归属主体 (根凭据)</text>
+          <text class="text-16px text-main font-600">{{ editingSubjectId ? '编辑归属主体' : '添加归属主体 (根凭据)' }}</text>
           <view class="i-carbon-close cursor-pointer text-18px text-muted" @click="showSubjectModal = false" />
         </view>
 
@@ -1058,7 +1132,7 @@ async function seedSampleData() {
             </view>
             <wd-input
               v-model="rawSubjectValue"
-              :placeholder="getSubjectTypePreset(subjectForm.type).placeholder"
+              :placeholder="editingSubjectId && subjectForm.maskedValue ? `当前：${subjectForm.maskedValue}（留空保持不变）` : getSubjectTypePreset(subjectForm.type).placeholder"
               clearable
             />
           </view>
@@ -1077,6 +1151,13 @@ async function seedSampleData() {
         </view>
 
         <view class="mt-4 flex gap-2 pt-2">
+          <wd-button
+            v-if="editingSubjectId && subjectMap.get(editingSubjectId)"
+            type="error" plain
+            @click="removeSubject(subjectMap.get(editingSubjectId)!)"
+          >
+            删除
+          </wd-button>
           <wd-button class="flex-1" plain @click="showSubjectModal = false">
             取消
           </wd-button>
@@ -1084,6 +1165,73 @@ async function seedSampleData() {
             保存主体
           </wd-button>
         </view>
+      </view>
+    </wd-popup>
+
+    <!-- 弹窗：管理全部根主体与平台账号 -->
+    <wd-popup
+      v-model="showManageModal"
+      position="center"
+      custom-style="border-radius: 16px; width: min(94vw, 520px); max-height: 85vh; overflow: hidden;"
+    >
+      <view class="p-4">
+        <view class="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+          <text class="text-16px text-main font-600">主体与平台账号管理</text>
+          <view class="i-carbon-close cursor-pointer text-18px text-muted" @click="showManageModal = false" />
+        </view>
+        <scroll-view scroll-y class="max-h-[65vh] pt-3">
+          <view class="mb-2 flex items-center justify-between">
+            <text class="text-13px text-main font-600">根主体 ({{ subjects.length }})</text>
+            <text class="cursor-pointer text-12px text-blue-500" @click="openCreateSubject()">+ 新建主体</text>
+          </view>
+          <view v-if="!subjects.length" class="mb-4 rounded-8px bg-[var(--ot-fill)] py-3 text-center text-12px text-muted">
+            暂无根主体
+          </view>
+          <view v-else class="mb-4 flex flex-col gap-2">
+            <view
+              v-for="s in subjects" :key="s.id"
+              class="flex items-center gap-2 rounded-10px bg-[var(--ot-fill)] px-3 py-2 text-13px"
+            >
+              <view :class="getSubjectTypePreset(s.type).icon" class="shrink-0 text-16px text-emerald-500" />
+              <view class="min-w-0 flex-1">
+                <view class="truncate text-main font-500">
+                  {{ s.name }}
+                </view>
+                <view class="truncate text-11px text-muted">
+                  {{ getSubjectTypePreset(s.type).name }} · {{ s.maskedValue }}
+                </view>
+              </view>
+              <text class="shrink-0 cursor-pointer text-12px text-blue-500" @click="openEditSubject(s)">编辑</text>
+              <text class="shrink-0 cursor-pointer text-12px text-rose-500" @click="removeSubject(s)">删除</text>
+            </view>
+          </view>
+
+          <view class="mb-2 flex items-center justify-between">
+            <text class="text-13px text-main font-600">平台账号 ({{ accounts.length }})</text>
+            <text class="cursor-pointer text-12px text-blue-500" @click="openCreateAccount()">+ 新建平台</text>
+          </view>
+          <view v-if="!accounts.length" class="rounded-8px bg-[var(--ot-fill)] py-3 text-center text-12px text-muted">
+            暂无平台账号
+          </view>
+          <view v-else class="flex flex-col gap-2">
+            <view
+              v-for="acc in accounts" :key="acc.id"
+              class="flex items-center gap-2 rounded-10px bg-[var(--ot-fill)] px-3 py-2 text-13px"
+            >
+              <view :class="acc.icon || 'i-carbon-cloud'" class="shrink-0 text-16px text-blue-500" />
+              <view class="min-w-0 flex-1">
+                <view class="truncate text-main font-500">
+                  {{ acc.platform }}{{ acc.accountName ? ` (${acc.accountName})` : '' }}
+                </view>
+                <view class="truncate text-11px text-muted">
+                  {{ acc.subjectId && subjectMap.get(acc.subjectId) ? `绑定：${subjectMap.get(acc.subjectId)!.name}` : '未绑定主体' }}
+                </view>
+              </view>
+              <text class="shrink-0 cursor-pointer text-12px text-blue-500" @click="openEditAccount(acc)">编辑</text>
+              <text class="shrink-0 cursor-pointer text-12px text-rose-500" @click="removeAccount(acc)">删除</text>
+            </view>
+          </view>
+        </scroll-view>
       </view>
     </wd-popup>
 

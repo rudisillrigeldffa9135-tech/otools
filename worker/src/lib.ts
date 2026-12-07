@@ -16,6 +16,8 @@ export interface Env {
   WEBSHELL_RELAY?: DurableObjectNamespace
   /** 'true' 时允许 WebShell 连接内网 / 本机地址，仅用于本地开发连接测试服务器 */
   WEBSHELL_ALLOW_PRIVATE?: string
+  /** 轻网盘每用户默认空间配额（字节），默认 5 GB */
+  DRIVE_QUOTA_BYTES?: string
 }
 
 export type Role = 'admin' | 'user'

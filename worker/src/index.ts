@@ -13,6 +13,8 @@ import * as anniversary from './anniversary'
 import * as auth from './auth'
 import * as calendar from './calendar'
 import * as dns from './dns'
+import * as drive from './drive'
+import { handleWebdav } from './drive-dav'
 import * as files from './files'
 import * as hospital from './hospital'
 import * as images from './images'
@@ -214,6 +216,36 @@ route('POST', '/api/images', images.uploadImage)
 route('PUT', '/api/images/:code', images.updateImage)
 route('DELETE', '/api/images/:code', images.deleteImage)
 
+// 轻网盘
+route('GET', '/api/drive/nodes', drive.listNodes)
+route('POST', '/api/drive/folders', drive.createFolder)
+route('PUT', '/api/drive/nodes/:id/rename', drive.renameNode)
+route('POST', '/api/drive/nodes/move', drive.moveNodes)
+route('POST', '/api/drive/nodes/copy', drive.copyNodes)
+route('POST', '/api/drive/nodes/trash', drive.trashNodes)
+route('POST', '/api/drive/nodes/restore', drive.restoreNodes)
+route('POST', '/api/drive/nodes/purge', drive.purgeNodes)
+route('DELETE', '/api/drive/trash', drive.emptyTrash)
+route('POST', '/api/drive/upload/instant', drive.instantUpload)
+route('POST', '/api/drive/upload', drive.uploadFile)
+route('POST', '/api/drive/multipart/init', drive.multipartInit)
+route('PUT', '/api/drive/multipart/part', drive.multipartPart)
+route('POST', '/api/drive/multipart/complete', drive.multipartComplete)
+route('DELETE', '/api/drive/multipart/abort', drive.multipartAbort)
+route('GET', '/api/drive/nodes/:id/link', drive.getDownloadLink)
+route('GET', '/api/drive/nodes/:id/text', drive.previewText)
+route('GET', '/api/drive/raw/:id', drive.downloadRaw)
+route('HEAD', '/api/drive/raw/:id', drive.downloadRaw)
+route('GET', '/api/drive/shares', drive.listShares)
+route('POST', '/api/drive/nodes/:id/share', drive.createShare)
+route('DELETE', '/api/drive/shares/:id', drive.deleteShare)
+route('GET', '/api/drive/webdav', drive.listWebdavTokens)
+route('POST', '/api/drive/webdav', drive.createWebdavToken)
+route('DELETE', '/api/drive/webdav/:id', drive.deleteWebdavToken)
+route('GET', '/api/shared/drive/:code', drive.getSharedDrive)
+route('GET', '/api/shared/drive/:code/download', drive.downloadSharedFile)
+route('HEAD', '/api/shared/drive/:code/download', drive.downloadSharedFile)
+
 route('GET', '/api/rates', rates.getRates)
 route('GET', '/api/whois', whois.whois)
 
@@ -255,6 +287,7 @@ async function cleanup(env: Env) {
   const t = now()
   const removedFiles = await files.cleanupExpiredFiles(env)
   const removedImages = await images.cleanupExpiredImages(env)
+  const removedDrive = await drive.cleanupDrive(env)
   await notes.cleanupNoteVersions(env)
   await todo.cleanupTodos(env)
   await subscription.advanceDueAutoRenewals(env)
@@ -268,8 +301,8 @@ async function cleanup(env: Env) {
     env.DB.prepare('DELETE FROM cache WHERE expires_at <= ?').bind(t - 86400),
     env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(t),
   ])
-  if (removedFiles || removedImages)
-    console.log(`定时清理：删除过期文件 ${removedFiles} 个、过期图片 ${removedImages} 张`)
+  if (removedFiles || removedImages || removedDrive)
+    console.log(`定时清理：删除过期文件 ${removedFiles} 个、过期图片 ${removedImages} 张、网盘回收站 ${removedDrive} 项`)
   if (reminded)
     console.log(`提醒：发出 ${reminded} 条`)
 }
@@ -282,11 +315,20 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url)
     const { pathname } = url
+    // WebDAV 端点自带 Basic Auth 凭证校验，支持跨域名直接挂载
+    if (pathname === '/dav' || pathname.startsWith('/dav/'))
+      return handleWebdav(req, env)
     const siteCfg = await site.getSiteConfig(env)
     if (site.isShareHostRequest(url, siteCfg) && !site.isAllowedOnShareHost(req.method, pathname))
       return fail(403, '外链域名仅限公开分享访问，请使用管理域名')
     if (pathname === '/api' || pathname.startsWith('/api/'))
       return handleApi(req, env, pathname)
+    // 轻网盘分享短链：/d/<code> 跳转到分享页
+    const driveShare = pathname.match(/^\/d\/([^/]+)\/?$/)
+    if (driveShare && (req.method === 'GET' || req.method === 'HEAD')) {
+      const code = encodeURIComponent(decodeURIComponent(driveShare[1]))
+      return Response.redirect(`${url.origin}/#/pages-tools/drive/share?code=${code}`, 302)
+    }
     // 短链跳转：/s/<code>，允许末尾带一个斜杠
     const short = pathname.match(/^\/s\/([^/]+)\/?$/)
     if (short && (req.method === 'GET' || req.method === 'HEAD')) {

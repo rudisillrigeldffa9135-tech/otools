@@ -16,11 +16,12 @@ export const PASTE_PAGE = '/pages-tools/paste/index'
 export const FILEDROP_PAGE = '/pages-tools/filedrop/index'
 export const NOTE_SHARE_PAGE = '/pages-tools/notes/share'
 export const ANNIV_SHARE_PAGE = '/pages-tools/anniversary/share'
+export const DRIVE_SHARE_PAGE = '/pages-tools/drive/share'
 
 /** 无需登录即可访问的页面 */
-const PUBLIC_PAGES = [LOGIN_PAGE, SHARE_BLOCKED_PAGE, PASTE_PAGE, FILEDROP_PAGE, NOTE_SHARE_PAGE, ANNIV_SHARE_PAGE]
+const PUBLIC_PAGES = [LOGIN_PAGE, SHARE_BLOCKED_PAGE, PASTE_PAGE, FILEDROP_PAGE, NOTE_SHARE_PAGE, ANNIV_SHARE_PAGE, DRIVE_SHARE_PAGE]
 /** 独立外链域名仅允许访问的页面（禁止登录页、首页与后台管理） */
-const SHARE_ALLOWED_PAGES = [SHARE_BLOCKED_PAGE, PASTE_PAGE, FILEDROP_PAGE, NOTE_SHARE_PAGE, ANNIV_SHARE_PAGE]
+const SHARE_ALLOWED_PAGES = [SHARE_BLOCKED_PAGE, PASTE_PAGE, FILEDROP_PAGE, NOTE_SHARE_PAGE, ANNIV_SHARE_PAGE, DRIVE_SHARE_PAGE]
 const ADMIN_PREFIX = '/pages-admin/'
 
 export function isLoggedIn() {
