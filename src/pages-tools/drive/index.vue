@@ -762,7 +762,7 @@ function openShare(node: IDriveNode | null) {
             class="flex cursor-pointer items-center gap-2 rounded-8px px-2.5 py-2 hover:bg-[var(--ot-fill)]"
             @click="loadPickerDir(f.id)"
           >
-            <view class="i-carbon-folder-filled text-18px text-amber-500" />
+            <view class="i-carbon-folder text-18px text-amber-500" />
             <text class="min-w-0 flex-1 truncate text-13px">{{ f.name }}</text>
             <view class="i-carbon-chevron-right text-14px text-muted" />
           </view>

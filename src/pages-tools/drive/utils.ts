@@ -87,7 +87,7 @@ export function previewKindOf(name: string, mime = ''): PreviewKind {
 
 export function fileIconOf(isDir: boolean, name: string, mime = ''): { icon: string, color: string } {
   if (isDir)
-    return { icon: 'i-carbon-folder-filled', color: '#f59e0b' }
+    return { icon: 'i-carbon-folder', color: '#f59e0b' }
   const kind = previewKindOf(name, mime)
   if (kind === 'image')
     return { icon: 'i-carbon-image', color: '#ec4899' }

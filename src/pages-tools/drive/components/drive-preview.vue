@@ -68,7 +68,7 @@ function triggerDownload() {
         <template v-else-if="kind === 'audio'">
           <view class="py-6">
             <!-- #ifdef H5 -->
-            <audio :src="previewUrl" controls autoplay class="w-full" />
+            <component :is="'audio'" :src="previewUrl" controls autoplay class="w-full" />
             <!-- #endif -->
             <!-- #ifndef H5 -->
             <view class="text-center text-13px text-muted">
