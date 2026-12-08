@@ -134,10 +134,11 @@ export async function getActiveNode(env: Env, userId: number, nodeId: number) {
 
 async function ensureParentDir(env: Env, userId: number, parentId: number) {
   if (parentId === 0)
-    return
+    return null
   const dir = await getActiveNode(env, userId, parentId)
   if (!dir.is_dir)
     throw new ApiError(400, '目标父节点不是文件夹')
+  return dir
 }
 
 async function buildBreadcrumbs(env: Env, userId: number, folderId: number, stopAtId = 0) {
