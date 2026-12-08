@@ -13,6 +13,8 @@ export interface IDriveNode {
   trashedAt: number | null
   createdAt: number
   updatedAt: number
+  downloadPath?: string
+  previewPath?: string
 }
 
 export interface IDriveBreadcrumb {
@@ -153,6 +155,10 @@ export function listWebdavTokens() {
 
 export function createWebdavToken(payload: { name: string, rootNodeId: number, readonly: boolean }) {
   return http.post<ICreatedWebdavToken>('/drive/webdav', payload)
+}
+
+export function updateWebdavToken(id: number, payload: { name?: string, rootNodeId?: number, readonly?: boolean }) {
+  return http.put<IWebdavToken>(`/drive/webdav/${id}`, payload)
 }
 
 export function deleteWebdavToken(id: number) {

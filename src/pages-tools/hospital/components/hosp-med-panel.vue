@@ -2,7 +2,7 @@
 import type { HospitalMedication, HospitalMedLog, MedOrderType, MedRoute } from '../types'
 import { createMedication, createMedLog, deleteMedication, deleteMedLog, updateMedication } from '@/api/hospital'
 import { toast } from '@/utils/common'
-import { formatDateTime, todayYmd } from '../calc'
+import { calcInfusionEta, formatDateTime, todayYmd } from '../calc'
 import { MED_FREQ_SUGGESTIONS, MED_ORDER_OPTIONS, MED_ROUTE_OPTIONS } from '../presets'
 
 const props = defineProps<{
@@ -137,18 +137,60 @@ async function handleDeleteLog(id: number) {
 const activeMeds = computed(() => props.medications.filter(m => m.active))
 const stoppedMeds = computed(() => props.medications.filter(m => !m.active))
 const medMap = computed(() => new Map(props.medications.map(m => [m.id, m])))
+
+const showDripCalc = ref(false)
+const dripVolume = ref('250')
+const dripRate = ref('40')
+const dripFactor = ref('20')
+const dripEta = computed(() =>
+  calcInfusionEta(Number(dripVolume.value), Number(dripRate.value), Number(dripFactor.value)),
+)
 </script>
 
 <template>
   <view class="space-y-3">
-    <view class="flex items-center justify-between border border-line rounded-14px bg-card p-4">
+    <view class="flex flex-wrap items-center justify-between gap-2 border border-line rounded-14px bg-card p-4">
       <view>
         <text class="block text-14px text-main font-600">住院用药医嘱</text>
         <text class="text-11px text-muted">区分长期/临时医嘱，支持每日用药或输液执行打卡</text>
       </view>
-      <view class="ot-btn-primary" @click="openNewMed">
-        <view class="i-carbon-add text-15px" />
-        <text>添加医嘱</text>
+      <view class="flex items-center gap-2">
+        <view
+          class="cursor-pointer border border-line rounded-10px bg-fill px-2.5 py-1.5 text-11px text-main font-500"
+          @click="showDripCalc = !showDripCalc"
+        >
+          {{ showDripCalc ? '收起滴速计算' : '输液滴速估算' }}
+        </view>
+        <view class="ot-btn-primary" @click="openNewMed">
+          <view class="i-carbon-add text-15px" />
+          <text>添加医嘱</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- Infusion Drip Rate Calculator -->
+    <view v-if="showDripCalc" class="border border-line rounded-14px bg-card p-4 space-y-2.5">
+      <view class="flex items-center justify-between">
+        <text class="text-13px text-main font-600">输液剩余时间估算（床旁实用）</text>
+        <text class="text-11px text-muted">常规输液器 20 滴/ml</text>
+      </view>
+      <view class="grid grid-cols-3 gap-2">
+        <view>
+          <text class="mb-1 block text-11px text-muted">剩余液体 (ml)</text>
+          <input v-model="dripVolume" type="digit" class="ot-input" placeholder="250">
+        </view>
+        <view>
+          <text class="mb-1 block text-11px text-muted">当前滴速 (滴/分)</text>
+          <input v-model="dripRate" type="digit" class="ot-input" placeholder="40">
+        </view>
+        <view>
+          <text class="mb-1 block text-11px text-muted">滴系数 (滴/ml)</text>
+          <input v-model="dripFactor" type="digit" class="ot-input" placeholder="20">
+        </view>
+      </view>
+      <view v-if="dripEta" class="flex flex-wrap items-center justify-between gap-2 rounded-10px bg-fill px-3 py-2 text-12px">
+        <text class="text-muted">预计还需 <text class="text-main font-600">{{ dripEta.hoursText }}</text></text>
+        <text class="text-primary font-600">约 {{ dripEta.finishTimeText }} 输完</text>
       </view>
     </view>
 

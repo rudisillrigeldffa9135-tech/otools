@@ -24,13 +24,16 @@ const vitalEntries = computed(() =>
 
 const latest = computed(() => vitalEntries.value[0]?.payload as VitalEntryPayload | undefined)
 
-const trendMetric = ref<'tempC' | 'sbp' | 'hr' | 'spo2'>('tempC')
+const trendMetric = ref<'tempC' | 'sbp' | 'hr' | 'spo2' | 'glucose' | 'weightKg' | 'painScore'>('tempC')
 
 const TREND_OPTIONS = [
   { key: 'tempC' as const, label: '体温 ℃', unit: '℃', color: '#ef4444' },
   { key: 'sbp' as const, label: '高压 mmHg', unit: '', color: '#4f6ef7' },
   { key: 'hr' as const, label: '心率 次/分', unit: '', color: '#f59e0b' },
   { key: 'spo2' as const, label: '血氧 %', unit: '%', color: '#10b981' },
+  { key: 'glucose' as const, label: '血糖 mmol/L', unit: '', color: '#8b5cf6' },
+  { key: 'weightKg' as const, label: '体重 kg', unit: 'kg', color: '#0ea5e9' },
+  { key: 'painScore' as const, label: '疼痛评分', unit: '分', color: '#f97316' },
 ]
 
 const activeTrendMeta = computed(() => TREND_OPTIONS.find(t => t.key === trendMetric.value)!)
@@ -119,6 +122,21 @@ function handleDelete(id: number) {
             {{ latest?.spo2 != null ? `${latest.spo2}%` : '-' }}
           </text>
         </view>
+      </view>
+
+      <view
+        v-if="latest && (latest.glucose != null || latest.weightKg != null || latest.painScore != null)"
+        class="flex flex-wrap gap-2 text-11px text-muted"
+      >
+        <text v-if="latest.glucose != null" class="rounded-md bg-fill px-2 py-1">
+          血糖：<text class="text-main font-600">{{ latest.glucose }} mmol/L</text>
+        </text>
+        <text v-if="latest.weightKg != null" class="rounded-md bg-fill px-2 py-1">
+          体重：<text class="text-main font-600">{{ latest.weightKg }} kg</text>
+        </text>
+        <text v-if="latest.painScore != null" class="rounded-md bg-fill px-2 py-1">
+          疼痛评分：<text class="text-main font-600">{{ latest.painScore }}/10</text>
+        </text>
       </view>
     </view>
 

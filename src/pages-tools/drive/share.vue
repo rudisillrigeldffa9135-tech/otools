@@ -4,6 +4,7 @@ import type { PreviewKind } from './utils'
 import dayjs from 'dayjs'
 import { getSharedDrive } from '@/api/drive'
 import { absoluteApiUrl } from '@/api/files'
+import { triggerDownloadH5 } from '@/utils/download'
 import { pwdMaskClass, useNativePassword } from '@/utils/password-input'
 import DrivePreview from './components/drive-preview.vue'
 import { fileIconOf, formatBytes, previewKindOf } from './utils'
@@ -123,14 +124,7 @@ function downloadItem(item: ISharedDriveItem) {
     return
   const url = absoluteApiUrl(item.downloadPath)
   // #ifdef H5
-  const a = document.createElement('a')
-  a.href = url
-  a.download = item.name
-  a.target = '_blank'
-  a.rel = 'noopener'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
+  triggerDownloadH5(url, item.name)
   // #endif
   // #ifndef H5
   uni.setClipboardData({ data: url })
@@ -202,6 +196,19 @@ function downloadItem(item: ISharedDriveItem) {
           class="flex items-center gap-3 py-2.5"
         >
           <view
+            v-if="!item.isDir && previewKindOf(item.name, item.mime) === 'image' && item.previewPath"
+            class="h-36px w-36px shrink-0 cursor-pointer overflow-hidden rounded-8px bg-[var(--ot-fill)]"
+            @click="handleItemClick(item)"
+          >
+            <!-- #ifdef H5 -->
+            <img :src="absoluteApiUrl(item.previewPath)" :alt="item.name" loading="lazy" class="h-full w-full object-cover">
+            <!-- #endif -->
+            <!-- #ifndef H5 -->
+            <image :src="absoluteApiUrl(item.previewPath)" mode="aspectFill" class="h-full w-full" />
+            <!-- #endif -->
+          </view>
+          <view
+            v-else
             class="shrink-0 text-22px" :class="fileIconOf(item.isDir, item.name, item.mime).icon"
             :style="{ color: fileIconOf(item.isDir, item.name, item.mime).color }"
             @click="handleItemClick(item)"

@@ -4,6 +4,7 @@ import type { Layout } from '../layout'
 import UQRCode from 'uqrcodejs'
 import { getCurrentInstance } from 'vue'
 import { toast } from '@/utils/common'
+import { downloadDataUrlH5 } from '@/utils/download'
 import { computeLayout, fileNameOf, wrapText } from '../layout'
 
 const props = withDefaults(defineProps<{
@@ -160,16 +161,24 @@ watch(() => [props.text, props.note, props.size], () => requestDraw())
 
 /** 保存图片：H5 下载 PNG，小程序保存到相册 */
 async function save() {
-  await requestDraw()
   if (error.value)
     return toast(error.value)
   // #ifdef H5
-  const a = document.createElement('a')
-  a.href = imageUrl.value
-  a.download = fileNameOf(props.note)
-  a.click()
+  // 已有绘制结果时同步触发下载，保留 Safari 用户手势上下文
+  if (imageUrl.value) {
+    downloadDataUrlH5(imageUrl.value, fileNameOf(props.note))
+    return
+  }
+  await requestDraw()
+  if (error.value)
+    return toast(error.value)
+  if (imageUrl.value)
+    downloadDataUrlH5(imageUrl.value, fileNameOf(props.note))
   // #endif
   // #ifndef H5
+  await requestDraw()
+  if (error.value)
+    return toast(error.value)
   uni.canvasToTempFilePath({
     canvasId: CANVAS_ID,
     success: ({ tempFilePath }) => {

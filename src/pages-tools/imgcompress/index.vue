@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { OutputFormat, ResizeMode } from './resize'
 import { confirmDelete, toast } from '@/utils/common'
+import { triggerDownloadH5 } from '@/utils/download'
 import { changePercent, formatBytes, MIME, outputName, resolveFormat, targetSize } from './resize'
 
 definePage({
@@ -150,10 +151,7 @@ async function processItemH5(item: Item) {
 function downloadH5(item: Item) {
   if (!item.outUrl || !item.outFormat)
     return
-  const a = document.createElement('a')
-  a.href = item.outUrl
-  a.download = outputName(item.name, item.outFormat)
-  a.click()
+  triggerDownloadH5(item.outUrl, outputName(item.name, item.outFormat))
 }
 
 /* 粘贴截图、拖拽图片到页面任意位置 */
@@ -403,11 +401,18 @@ function clearAll() {
 }
 
 async function downloadAll() {
-  for (const item of items.value.filter(i => i.status === 'done')) {
+  const done = items.value.filter(i => i.status === 'done')
+  // #ifdef H5
+  // 同步触发以保留 Safari 用户手势上下文，避免后续下载被拦截
+  for (const item of done)
+    downloadH5(item)
+  // #endif
+  // #ifndef H5
+  for (const item of done) {
     download(item)
-    // 连续触发下载时留一点间隔，避免被浏览器拦截
     await new Promise(r => setTimeout(r, 400))
   }
+  // #endif
 }
 
 function preview(item: Item) {

@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { downloadBlobH5 } from '@/utils/download'
 // 密钥管理（仅 H5）：生成、导入私钥，复制公钥，一键把公钥装到已连接的服务器
 import type { SshKey } from '../lib/types'
 import dayjs from 'dayjs'
@@ -164,11 +165,10 @@ function keyMenu(k: SshKey) {
         success: ({ confirm }) => {
           if (!confirm)
             return
-          const a = document.createElement('a')
-          a.href = URL.createObjectURL(new Blob([k.privateKey], { type: 'text/plain' }))
-          a.download = k.name.replace(/[\\/:*?"<>|\s]+/g, '_') || 'id_key'
-          a.click()
-          setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+          downloadBlobH5(
+            new Blob([k.privateKey], { type: 'text/plain' }),
+            k.name.replace(/[\\/:*?"<>|\s]+/g, '_') || 'id_key',
+          )
         },
       })
     }],

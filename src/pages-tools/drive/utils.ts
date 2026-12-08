@@ -66,7 +66,7 @@ const TEXT_EXTS = new Set([
 
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v', 'mkv'])
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'aac', 'm4a'])
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg'])
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico'])
 const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz'])
 
 export function previewKindOf(name: string, mime = ''): PreviewKind {

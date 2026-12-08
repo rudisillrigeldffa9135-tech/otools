@@ -2,6 +2,7 @@
 // 纪念日分享图：渐变背景 + 表情 + 名称 + 大数字；H5 下载 PNG，小程序保存到相册
 import { getCurrentInstance } from 'vue'
 import { toast } from '@/utils/common'
+import { downloadDataUrlH5 } from '@/utils/download'
 
 const props = defineProps<{
   emoji: string
@@ -140,14 +141,19 @@ onMounted(() => nextTick(() => requestDraw()))
 watch(() => [props.emoji, props.title, props.label, props.number, props.unit, props.lines.join('|'), props.from, props.to], () => requestDraw())
 
 async function save() {
-  await requestDraw()
+  const filename = `${props.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 30) || '纪念日'}.png`
   // #ifdef H5
-  const a = document.createElement('a')
-  a.href = imageUrl.value
-  a.download = `${props.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 30) || '纪念日'}.png`
-  a.click()
+  // 已有绘制结果时同步触发下载，保留 Safari 用户手势上下文
+  if (imageUrl.value) {
+    downloadDataUrlH5(imageUrl.value, filename)
+    return
+  }
+  await requestDraw()
+  if (imageUrl.value)
+    downloadDataUrlH5(imageUrl.value, filename)
   // #endif
   // #ifndef H5
+  await requestDraw()
   uni.canvasToTempFilePath({
     canvasId: CANVAS_ID,
     success: ({ tempFilePath }) => {

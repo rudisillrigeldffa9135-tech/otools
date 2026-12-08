@@ -3,6 +3,7 @@ import type { Layout, NotePosition } from './layout'
 import UQRCode from 'uqrcodejs'
 import { getCurrentInstance } from 'vue'
 import { toast } from '@/utils/common'
+import { downloadDataUrlH5 } from '@/utils/download'
 import { computeLayout, fileNameOf, wrapText } from './layout'
 
 definePage({
@@ -221,16 +222,21 @@ watch([text, note, size, level, fg, bg, notePosition, fontSize], scheduleDraw)
 async function save() {
   if (!text.value || error.value)
     return
+  // #ifdef H5
+  if (imageUrl.value && !timer) {
+    downloadDataUrlH5(imageUrl.value, fileNameOf(note.value))
+    return
+  }
+  clearTimeout(timer)
+  timer = undefined
+  await requestDraw()
+  if (imageUrl.value)
+    downloadDataUrlH5(imageUrl.value, fileNameOf(note.value))
+  // #endif
+  // #ifndef H5
   // 等待正在进行的绘制完成，保证导出的是最新内容
   clearTimeout(timer)
   await requestDraw()
-  // #ifdef H5
-  const a = document.createElement('a')
-  a.href = imageUrl.value
-  a.download = fileNameOf(note.value)
-  a.click()
-  // #endif
-  // #ifndef H5
   uni.canvasToTempFilePath({
     canvasId: CANVAS_ID,
     success: ({ tempFilePath }) => {

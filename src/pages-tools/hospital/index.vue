@@ -9,8 +9,16 @@ import type {
   IoDirection,
 } from './types'
 import { deleteAdmission, getHospitalOverview } from '@/api/hospital'
-import { toast } from '@/utils/common'
-import { calcHospitalDays, calcPostOpDays } from './calc'
+import { copyText, toast } from '@/utils/common'
+import {
+  buildHandoffMarkdown,
+  calcHospitalDays,
+  calcPostOpDays,
+  extractPendingReminders,
+  resolveIoWindow,
+  summarizeIoEntries,
+  todayYmd,
+} from './calc'
 import HospAdmissionModal from './components/hosp-admission-modal.vue'
 import HospExpensePanel from './components/hosp-expense-panel.vue'
 import HospIoPanel from './components/hosp-io-panel.vue'
@@ -46,6 +54,31 @@ const copyFromEntry = ref<HospitalEntry | null>(null)
 const activeAdm = computed(() => admissions.value.find(a => a.id === activeAdmissionId.value) || null)
 const hospDays = computed(() => activeAdm.value ? calcHospitalDays(activeAdm.value.admitDate, activeAdm.value.dischargeDate) : 0)
 const postOpDays = computed(() => activeAdm.value ? calcPostOpDays(activeAdm.value.surgeryDate) : null)
+
+const todayIo = computed(() => {
+  const now = new Date()
+  const anchor = now.getHours() < 7
+    ? todayYmd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime())
+    : todayYmd(now.getTime())
+  const win = resolveIoWindow('clinical7', anchor)
+  return summarizeIoEntries(entries.value, win.startSec, win.endSec)
+})
+
+const todayMedCheckCount = computed(() => {
+  const now = new Date()
+  const startSec = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0).getTime() / 1000)
+  return medLogs.value.filter(l => l.takenAt >= startSec).length
+})
+
+const pendingReminders = computed(() => extractPendingReminders(entries.value))
+const showReminders = ref(true)
+
+function copyHandoffBrief() {
+  if (!activeAdm.value)
+    return
+  const text = buildHandoffMarkdown(activeAdm.value, entries.value, medications.value, medLogs.value)
+  copyText(text)
+}
 
 const TABS = [
   { id: 'io' as const, label: '出入量', icon: 'i-carbon-rain-drop' },
@@ -252,6 +285,62 @@ function onPickAdmission(e: any) {
           >
             <view class="h-2 w-2 rounded-full" style="background: var(--wot-color-theme, #4f6ef7);" />
             <text>记查房/谈话</text>
+          </view>
+        </view>
+        <!-- Today Bedside Strip -->
+        <view class="flex flex-wrap items-center justify-between gap-2 rounded-10px bg-fill px-3 py-2 text-11px">
+          <view class="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted">
+            <text>
+              班次出入量：<text class="text-main font-600">+{{ todayIo.inTotalMl }} / -{{ todayIo.outTotalMl }}ml</text>
+              （净 <text :style="{ color: todayIo.netMl >= 0 ? '#0ea5e9' : '#f59e0b' }">{{ todayIo.netMl >= 0 ? '+' : '' }}{{ todayIo.netMl }}</text>ml）
+            </text>
+            <text v-if="medications.some(m => m.active)">
+              今日用药打卡：<text class="text-main font-600">{{ todayMedCheckCount }} 次</text>
+            </text>
+          </view>
+          <view
+            class="flex shrink-0 cursor-pointer items-center gap-1 rounded-6px bg-card px-2 py-1 text-primary font-600"
+            @click="copyHandoffBrief"
+          >
+            <view class="i-carbon-copy text-12px" />
+            <text>复制交接简报</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- Pending Reminders Banner -->
+      <view
+        v-if="pendingReminders.length > 0"
+        class="border border-amber-500/30 rounded-12px bg-amber-500/8 px-3.5 py-2.5"
+      >
+        <view class="flex items-center justify-between gap-2">
+          <view class="flex items-center gap-1.5 text-12px font-600" style="color: #d97706;">
+            <view class="i-carbon-warning-alt text-14px" />
+            <text>陪护提醒与待办 ({{ pendingReminders.length }})</text>
+          </view>
+          <text class="cursor-pointer text-11px text-muted" @click="showReminders = !showReminders">
+            {{ showReminders ? '收起' : '展开' }}
+          </text>
+        </view>
+        <view v-if="showReminders" class="mt-2 space-y-1">
+          <view
+            v-for="rem in pendingReminders.slice(0, 5)"
+            :key="rem.id"
+            class="flex cursor-pointer items-center justify-between gap-2 rounded-8px bg-card/80 px-2.5 py-1.5 text-11px"
+            @click="activeTab = 'logs'"
+          >
+            <view class="min-w-0 flex items-center gap-1.5">
+              <text
+                class="shrink-0 rounded px-1.5 py-0.5 text-10px font-600"
+                :style="rem.urgent
+                  ? { background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444' }
+                  : { background: 'rgba(245, 158, 11, 0.14)', color: '#d97706' }"
+              >
+                {{ rem.kind === 'tube' ? (rem.daysLeft! <= 0 ? '已到期' : `${rem.daysLeft}天后到期`) : (rem.kind === 'todo' ? '待办' : '待提问') }}
+              </text>
+              <text class="truncate text-main font-500">{{ rem.title }}</text>
+            </view>
+            <text class="shrink-0 text-10px text-muted">{{ rem.detail }}</text>
           </view>
         </view>
       </view>

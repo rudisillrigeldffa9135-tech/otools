@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { downloadBlobH5 } from '@/utils/download'
 // 一个会话（仅 H5），布局仿 FinalShell：左侧监控栏；右侧上方终端 + 命令输入栏，下方「文件 / 命令」面板（可拖动分隔条调整高度）
 import type { Session } from '../lib/sessions'
 import { copyText, toast } from '@/utils/common'
@@ -194,11 +195,10 @@ function closeSearch() {
 
 function exportLog() {
   const text = term.value?.getText() || ''
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
-  a.download = `${s.title}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}.log`
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  downloadBlobH5(
+    new Blob([text], { type: 'text/plain;charset=utf-8' }),
+    `${s.title}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}.log`,
+  )
 }
 
 function changeFont(delta: number) {

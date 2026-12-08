@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { downloadBlobH5 } from '@/utils/download'
 import type { INote, INoteFolder, INoteListItem, IShareMeta, ShareTtl } from '@/api/notes'
 import type { OutlineItem } from './markdown'
 import dayjs from 'dayjs'
@@ -681,13 +682,10 @@ function exportMarkdown() {
   if (!c?.content)
     return toast('便签是空的')
   // #ifdef H5
-  const blob = new Blob([c.content], { type: 'text/markdown;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `${title.value.replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) || 'note'}.md`
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  downloadBlobH5(
+    new Blob([c.content], { type: 'text/markdown;charset=utf-8' }),
+    `${title.value.replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) || 'note'}.md`,
+  )
   // #endif
   // #ifndef H5
   copyText(c.content)

@@ -102,6 +102,25 @@ export const LAB_PANEL_TEMPLATES: LabPanelTemplate[] = [
     ],
   },
   {
+    key: 'cardiac',
+    name: '心肌损伤 / 心衰',
+    items: [
+      { key: 'ctni', name: '肌钙蛋白I cTnI', unit: 'ng/mL', refRange: '<0.04' },
+      { key: 'bnp', name: 'BNP / NT-proBNP', unit: 'pg/mL', refRange: '<125' },
+      { key: 'ckmb', name: '肌酸激酶同工酶 CK-MB', unit: 'U/L', refRange: '0~24' },
+      { key: 'myo', name: '肌红蛋白 MYO', unit: 'ng/mL', refRange: '0~70' },
+    ],
+  },
+  {
+    key: 'metabolic',
+    name: '血糖 / 甲状腺',
+    items: [
+      { key: 'glu', name: '空腹血糖 GLU', unit: 'mmol/L', refRange: '3.9~6.1' },
+      { key: 'hba1c', name: '糖化血红蛋白 HbA1c', unit: '%', refRange: '4.0~6.0' },
+      { key: 'tsh', name: '促甲状腺激素 TSH', unit: 'mIU/L', refRange: '0.27~4.2' },
+    ],
+  },
+  {
     key: 'imaging',
     name: '影像 / B超 / CT',
     items: [],

@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { downloadBlobH5 } from '@/utils/download'
 import type { IRenewPayload, ISubRecord, ISubRecordInput, ISubscription, ISubscriptionForm } from '@/api/subscription'
 import type { PresetType, QuoteDraft } from './calc'
 import type { RecordModalMode } from './components/sub-renew-modal.vue'
@@ -671,13 +672,7 @@ function exportJsonBackup() {
     records: records.value,
   }, null, 2)
   // #ifdef H5
-  const blob = new Blob([payload], { type: 'application/json;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `otools-subscriptions-${localToday()}.json`
-  a.click()
-  URL.revokeObjectURL(url)
+  downloadBlobH5(new Blob([payload], { type: 'application/json;charset=utf-8' }), `otools-subscriptions-${localToday()}.json`)
   toast('已导出 JSON 备份文件', 'success')
   // #endif
   // #ifndef H5

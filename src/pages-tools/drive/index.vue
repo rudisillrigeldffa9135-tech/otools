@@ -20,6 +20,7 @@ import {
 } from '@/api/drive'
 import { absoluteApiUrl, authHeader } from '@/api/files'
 import { confirmDelete, toast } from '@/utils/common'
+import { triggerDownloadH5 } from '@/utils/download'
 import DrivePreview from './components/drive-preview.vue'
 import DriveShareModal from './components/drive-share-modal.vue'
 import DriveWebdav from './components/drive-webdav.vue'
@@ -390,7 +391,15 @@ function onDrop(e: DragEvent) {
 
 /* ---------------- 预览与下载 ---------------- */
 
+const thumbErrors = ref<Set<number>>(new Set())
+function markThumbError(id: number) {
+  const next = new Set(thumbErrors.value)
+  next.add(id)
+  thumbErrors.value = next
+}
+
 const previewOpen = ref(false)
+const previewNodeId = ref<number>(0)
 const previewState = reactive({
   name: '',
   size: 0,
@@ -401,6 +410,19 @@ const previewState = reactive({
   loading: false,
 })
 
+const previewableItems = computed(() =>
+  items.value.filter(n => !n.isDir && previewKindOf(n.name, n.mime) !== 'none'),
+)
+const previewIndex = computed(() => previewableItems.value.findIndex(n => n.id === previewNodeId.value))
+const hasPrevPreview = computed(() => previewIndex.value > 0)
+const hasNextPreview = computed(() => previewIndex.value >= 0 && previewIndex.value < previewableItems.value.length - 1)
+
+function stepPreview(delta: number) {
+  const next = previewableItems.value[previewIndex.value + delta]
+  if (next)
+    openNode(next)
+}
+
 async function openNode(node: IDriveNode) {
   if (trashedMode.value)
     return
@@ -408,19 +430,22 @@ async function openNode(node: IDriveNode) {
     return openFolder(node.id)
 
   const kind = previewKindOf(node.name, node.mime)
+  previewNodeId.value = node.id
   previewState.name = node.name
   previewState.size = node.size
   previewState.kind = kind
-  previewState.previewUrl = ''
-  previewState.downloadUrl = ''
+  previewState.previewUrl = node.previewPath ? absoluteApiUrl(node.previewPath) : ''
+  previewState.downloadUrl = node.downloadPath ? absoluteApiUrl(node.downloadPath) : ''
   previewState.textContent = ''
-  previewState.loading = true
+  previewState.loading = !previewState.previewUrl || kind === 'text'
   previewOpen.value = true
 
   try {
-    const links = await getDriveLinks(node.id)
-    previewState.downloadUrl = absoluteApiUrl(links.downloadPath)
-    previewState.previewUrl = absoluteApiUrl(links.previewPath)
+    if (!previewState.previewUrl || !previewState.downloadUrl) {
+      const links = await getDriveLinks(node.id)
+      previewState.downloadUrl = absoluteApiUrl(links.downloadPath)
+      previewState.previewUrl = absoluteApiUrl(links.previewPath)
+    }
     if (kind === 'text') {
       try {
         const res = await previewDriveText(node.id)
@@ -439,17 +464,11 @@ async function openNode(node: IDriveNode) {
 async function downloadNode(node: IDriveNode) {
   if (node.isDir)
     return
-  const links = await getDriveLinks(node.id)
-  const url = absoluteApiUrl(links.downloadPath)
+  // 优先使用列表预签名的下载链接，同步触发以保留 Safari 用户手势
+  const path = node.downloadPath || (await getDriveLinks(node.id)).downloadPath
+  const url = absoluteApiUrl(path)
   // #ifdef H5
-  const a = document.createElement('a')
-  a.href = url
-  a.download = node.name
-  a.target = '_blank'
-  a.rel = 'noopener'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
+  triggerDownloadH5(url, node.name)
   // #endif
   // #ifndef H5
   uni.setClipboardData({ data: url })
@@ -627,6 +646,25 @@ function openShare(node: IDriveNode | null) {
             </view>
 
             <view
+              v-if="!node.isDir && previewKindOf(node.name, node.mime) === 'image' && node.previewPath && !thumbErrors.has(node.id)"
+              class="h-36px w-36px shrink-0 cursor-pointer overflow-hidden rounded-8px bg-[var(--ot-fill)]"
+              @click="openNode(node)"
+            >
+              <!-- #ifdef H5 -->
+              <img
+                :src="absoluteApiUrl(node.previewPath)"
+                :alt="node.name"
+                loading="lazy"
+                class="h-full w-full object-cover"
+                @error="markThumbError(node.id)"
+              >
+              <!-- #endif -->
+              <!-- #ifndef H5 -->
+              <image :src="absoluteApiUrl(node.previewPath)" mode="aspectFill" class="h-full w-full" @error="markThumbError(node.id)" />
+              <!-- #endif -->
+            </view>
+            <view
+              v-else
               class="shrink-0 text-22px" :class="fileIconOf(node.isDir, node.name, node.mime).icon"
               :style="{ color: fileIconOf(node.isDir, node.name, node.mime).color }"
               @click="openNode(node)"
@@ -643,6 +681,12 @@ function openShare(node: IDriveNode | null) {
 
             <view class="flex shrink-0 items-center gap-1">
               <template v-if="!trashedMode">
+                <view
+                  v-if="!node.isDir && previewKindOf(node.name, node.mime) !== 'none'"
+                  class="i-carbon-view ot-drive__act"
+                  title="预览"
+                  @click="openNode(node)"
+                />
                 <view v-if="!node.isDir" class="i-carbon-download ot-drive__act" title="下载" @click="downloadNode(node)" />
                 <view class="i-carbon-share ot-drive__act" title="分享" @click="openShare(node)" />
                 <view class="i-carbon-edit ot-drive__act" title="重命名" @click="openRename(node)" />
@@ -671,6 +715,24 @@ function openShare(node: IDriveNode | null) {
               <view v-if="selectedIds.has(node.id)" class="i-carbon-checkmark text-12px text-white" />
             </view>
             <view
+              v-if="!node.isDir && previewKindOf(node.name, node.mime) === 'image' && node.previewPath && !thumbErrors.has(node.id)"
+              class="mb-2 h-84px w-full overflow-hidden rounded-8px bg-[var(--ot-fill)]"
+            >
+              <!-- #ifdef H5 -->
+              <img
+                :src="absoluteApiUrl(node.previewPath)"
+                :alt="node.name"
+                loading="lazy"
+                class="h-full w-full object-cover"
+                @error="markThumbError(node.id)"
+              >
+              <!-- #endif -->
+              <!-- #ifndef H5 -->
+              <image :src="absoluteApiUrl(node.previewPath)" mode="aspectFill" class="h-full w-full" @error="markThumbError(node.id)" />
+              <!-- #endif -->
+            </view>
+            <view
+              v-else
               class="mx-auto my-2 text-38px" :class="fileIconOf(node.isDir, node.name, node.mime).icon"
               :style="{ color: fileIconOf(node.isDir, node.name, node.mime).color }"
             />
@@ -787,6 +849,10 @@ function openShare(node: IDriveNode | null) {
       :download-url="previewState.downloadUrl"
       :text-content="previewState.textContent"
       :loading="previewState.loading"
+      :has-prev="hasPrevPreview"
+      :has-next="hasNextPreview"
+      @prev="stepPreview(-1)"
+      @next="stepPreview(1)"
     />
 
     <drive-share-modal v-model="shareOpen" :target="shareTarget" />

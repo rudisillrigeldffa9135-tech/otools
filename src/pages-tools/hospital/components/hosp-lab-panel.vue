@@ -48,6 +48,16 @@ function barHeight(val: number): number {
   return Math.max(12, Math.round((Math.abs(val) / maxTrendVal.value) * 76))
 }
 
+const onlyAbnormal = ref(false)
+const filteredLabEntries = computed(() =>
+  onlyAbnormal.value
+    ? labEntries.value.filter(e => (e.payload as LabEntryPayload).abnormalFlag || (e.payload as LabEntryPayload).items?.some(it => it.flag !== 'normal'))
+    : labEntries.value,
+)
+const abnormalCount = computed(() =>
+  labEntries.value.filter(e => (e.payload as LabEntryPayload).abnormalFlag || (e.payload as LabEntryPayload).items?.some(it => it.flag !== 'normal')).length,
+)
+
 function handleDelete(id: number) {
   uni.showModal({
     title: '删除检验记录',
@@ -69,14 +79,26 @@ function handleDelete(id: number) {
     <view class="flex flex-wrap items-center justify-between gap-2 border border-line rounded-14px bg-card p-4">
       <view>
         <text class="block text-14px text-main font-600">血象指标与检验报告</text>
-        <text class="text-11px text-muted">结构化记录血常规、CRP、肝肾功、凝血等指标，支持跨日期升降趋势对比</text>
+        <text class="text-11px text-muted">结构化记录血常规、CRP、肝肾功、凝血、心肌/心衰等指标，支持跨日期趋势对比</text>
       </view>
-      <view
-        class="ot-btn-primary"
-        @click="emit('addLab')"
-      >
-        <view class="i-carbon-add text-15px" />
-        <text>录入检验</text>
+      <view class="flex items-center gap-2">
+        <view
+          v-if="abnormalCount > 0"
+          class="cursor-pointer rounded-8px px-2.5 py-1.5 text-11px font-600"
+          :style="onlyAbnormal
+            ? { background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444' }
+            : { background: 'var(--ot-fill)', color: 'var(--ot-text-2)' }"
+          @click="onlyAbnormal = !onlyAbnormal"
+        >
+          {{ onlyAbnormal ? `仅看异常 (${abnormalCount})` : `异常报告 (${abnormalCount})` }}
+        </view>
+        <view
+          class="ot-btn-primary"
+          @click="emit('addLab')"
+        >
+          <view class="i-carbon-add text-15px" />
+          <text>录入检验</text>
+        </view>
       </view>
     </view>
 
@@ -133,7 +155,7 @@ function handleDelete(id: number) {
 
     <view v-else class="space-y-2.5">
       <view
-        v-for="item in labEntries"
+        v-for="item in filteredLabEntries"
         :key="item.id"
         class="border border-line rounded-14px bg-card p-4 space-y-2.5"
       >

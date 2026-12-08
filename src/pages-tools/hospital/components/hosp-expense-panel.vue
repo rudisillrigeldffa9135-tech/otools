@@ -2,7 +2,8 @@
 import type { ExpenseEntryPayload, HospitalAdmission, HospitalEntry, HospitalMedication } from '../types'
 import { deleteHospitalEntry, purgeAdmissionImages } from '@/api/hospital'
 import { copyText, toast } from '@/utils/common'
-import { buildHospitalMarkdown, formatDateTime, formatYuan, summarizeExpenses } from '../calc'
+import { downloadBlobH5 } from '@/utils/download'
+import { buildHospitalMarkdown, calcHospitalDays, formatDateTime, formatYuan, summarizeExpenses, summarizeExpensesByCategory } from '../calc'
 import { EXPENSE_KIND_OPTIONS } from '../presets'
 import HospPhotoStrip from './hosp-photo-strip.vue'
 
@@ -29,6 +30,9 @@ const expenseEntries = computed(() =>
 )
 
 const summary = computed(() => summarizeExpenses(props.entries))
+const categoryBreakdown = computed(() => summarizeExpensesByCategory(props.entries))
+const hospDays = computed(() => Math.max(1, calcHospitalDays(props.admission.admitDate, props.admission.dischargeDate)))
+const dailyAvgCents = computed(() => Math.round(summary.value.chargeCents / hospDays.value))
 const totalPhotoCount = computed(() => props.entries.reduce((acc, e) => acc + ((e.payload as any)?.attachments?.length || 0), 0))
 
 function openSummary() {
@@ -38,6 +42,19 @@ function openSummary() {
 
 function handleCopyMd() {
   copyText(mdContent.value)
+}
+
+function handleDownloadMd() {
+  // #ifdef H5
+  const safeName = (props.admission.patientName || '住院记录').replace(/[\\/:*?"<>|]/g, '_')
+  downloadBlobH5(
+    new Blob([mdContent.value], { type: 'text/markdown;charset=utf-8' }),
+    `${safeName}-${props.admission.admitDate}.md`,
+  )
+  // #endif
+  // #ifndef H5
+  copyText(mdContent.value)
+  // #endif
 }
 
 function handlePurgePhotos() {
@@ -116,6 +133,24 @@ function handleDelete(id: number) {
           </text>
         </view>
       </view>
+
+      <view v-if="categoryBreakdown.length > 0" class="border-t border-line/60 pt-3 space-y-2">
+        <view class="flex items-center justify-between text-11px text-muted">
+          <text class="font-600">费用分类构成</text>
+          <text>日均约 ¥{{ formatYuan(dailyAvgCents) }}/天（按 {{ hospDays }} 天）</text>
+        </view>
+        <view class="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          <view v-for="cat in categoryBreakdown" :key="cat.category" class="rounded-8px bg-fill px-2.5 py-1.5 text-11px">
+            <view class="flex items-center justify-between">
+              <text class="text-main font-500">{{ cat.category }}</text>
+              <text class="text-muted">¥{{ formatYuan(cat.cents) }} ({{ cat.ratio }}%)</text>
+            </view>
+            <view class="mt-1 h-3px overflow-hidden rounded-full bg-card">
+              <view class="h-full rounded-full" style="background: var(--wot-color-theme, #4f6ef7);" :style="{ width: `${cat.ratio}%` }" />
+            </view>
+          </view>
+        </view>
+      </view>
     </view>
 
     <!-- List -->
@@ -183,6 +218,11 @@ function handleDelete(id: number) {
           <view class="cursor-pointer border border-line rounded-10px px-4 py-1.5 text-12px text-main" @click="showMdModal = false">
             关闭
           </view>
+          <!-- #ifdef H5 -->
+          <view class="cursor-pointer border border-line rounded-10px bg-fill px-4 py-1.5 text-12px text-main" @click="handleDownloadMd">
+            导出 .md
+          </view>
+          <!-- #endif -->
           <view class="ot-btn-primary px-4! py-1.5!" @click="handleCopyMd">
             复制全文
           </view>

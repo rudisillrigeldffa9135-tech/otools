@@ -267,8 +267,21 @@ export async function listNodes(req: Request, env: Env) {
   }
 
   const quota = await getQuotaInfo(env, user.id)
+  const items = await Promise.all(rows.map(async (r) => {
+    const dto = toNodeDto(r)
+    if (!r.is_dir && !r.trashed_at) {
+      const token = await createDownloadToken(env, r.id, user.id)
+      const qToken = encodeURIComponent(token)
+      return {
+        ...dto,
+        downloadPath: `/api/drive/raw/${r.id}?t=${qToken}`,
+        previewPath: `/api/drive/raw/${r.id}?t=${qToken}&inline=1`,
+      }
+    }
+    return dto
+  }))
   return {
-    items: rows.map(toNodeDto),
+    items,
     breadcrumbs,
     quota,
   }
@@ -1174,6 +1187,57 @@ export async function createWebdavToken(req: Request, env: Env) {
     secret,
     rootNodeId: row!.root_node_id,
     readonly: !!row!.readonly,
+    createdAt: row!.created_at,
+  }
+}
+
+export async function updateWebdavToken(req: Request, env: Env, params: Record<string, string>) {
+  const user = await requireUser(req, env)
+  const id = Number(params.id)
+  if (!Number.isInteger(id) || id <= 0)
+    throw new ApiError(400, '凭证 ID 不正确')
+
+  const existing = await env.DB.prepare(
+    'SELECT * FROM drive_webdav_tokens WHERE id = ? AND user_id = ?',
+  ).bind(id, user.id).first<WebdavTokenRow>()
+  if (!existing)
+    throw new ApiError(404, '凭证不存在')
+
+  const body = await readJson(req)
+  const name = body.name !== undefined
+    ? str(body.name, '设备名称', { required: true, max: 40 }).trim()
+    : existing.name
+  const rootNodeId = body.rootNodeId !== undefined
+    ? Number(body.rootNodeId)
+    : existing.root_node_id
+  const readonly = body.readonly !== undefined
+    ? (body.readonly ? 1 : 0)
+    : existing.readonly
+
+  if (!Number.isInteger(rootNodeId) || rootNodeId < 0)
+    throw new ApiError(400, '挂载目录参数不正确')
+
+  let rootName = '全部网盘（根目录）'
+  if (rootNodeId > 0) {
+    const dir = await ensureParentDir(env, user.id, rootNodeId)
+    rootName = dir?.name || '根目录'
+  }
+
+  const row = await env.DB.prepare(
+    `UPDATE drive_webdav_tokens
+     SET name = ?, root_node_id = ?, readonly = ?
+     WHERE id = ? AND user_id = ?
+     RETURNING *`,
+  ).bind(name, rootNodeId, readonly, id, user.id).first<WebdavTokenRow>()
+
+  return {
+    id: row!.id,
+    name: row!.name,
+    username: row!.username,
+    rootNodeId: row!.root_node_id,
+    rootName,
+    readonly: !!row!.readonly,
+    lastUsedAt: row!.last_used_at || null,
     createdAt: row!.created_at,
   }
 }

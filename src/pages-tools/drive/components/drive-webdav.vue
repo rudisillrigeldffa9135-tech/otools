@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { ICreatedWebdavToken, IWebdavToken } from '@/api/drive'
+import type { ICreatedWebdavToken, IDriveBreadcrumb, IDriveNode, IWebdavToken } from '@/api/drive'
 import dayjs from 'dayjs'
-import { createWebdavToken, deleteWebdavToken, listWebdavTokens } from '@/api/drive'
+import { createWebdavToken, deleteWebdavToken, listDriveNodes, listWebdavTokens, updateWebdavToken } from '@/api/drive'
 import { confirmDelete, copyText, toast } from '@/utils/common'
 import { getShareOrigin, getSiteOrigin } from '@/utils/site'
 
@@ -19,6 +19,20 @@ const name = ref('')
 const readonlyMode = ref(false)
 const scopeCurrent = ref(false)
 const created = ref<ICreatedWebdavToken | null>(null)
+
+/* ---------------- 编辑凭证与目录选择 ---------------- */
+const editingToken = ref<IWebdavToken | null>(null)
+const editName = ref('')
+const editReadonly = ref(false)
+const editRootId = ref(0)
+const editRootName = ref('全部网盘（根目录）')
+const savingEdit = ref(false)
+
+const dirPickerOpen = ref(false)
+const dirPickerId = ref(0)
+const dirPickerCrumbs = ref<IDriveBreadcrumb[]>([])
+const dirPickerFolders = ref<IDriveNode[]>([])
+const dirPickerLoading = ref(false)
 
 const shareOrigin = computed(() => getShareOrigin())
 const siteOrigin = computed(() => getSiteOrigin())
@@ -39,6 +53,8 @@ async function load() {
 watch(open, (v) => {
   if (v) {
     created.value = null
+    editingToken.value = null
+    dirPickerOpen.value = false
     name.value = ''
     readonlyMode.value = false
     scopeCurrent.value = false
@@ -67,9 +83,75 @@ async function create() {
   }
 }
 
+function startEdit(item: IWebdavToken) {
+  editingToken.value = item
+  editName.value = item.name
+  editReadonly.value = item.readonly
+  editRootId.value = item.rootNodeId
+  editRootName.value = item.rootName || (item.rootNodeId === 0 ? '全部网盘（根目录）' : '根目录')
+  dirPickerOpen.value = false
+}
+
+function cancelEdit() {
+  editingToken.value = null
+  dirPickerOpen.value = false
+}
+
+async function loadPickerDir(parentId: number) {
+  dirPickerLoading.value = true
+  try {
+    const res = await listDriveNodes({ parentId })
+    dirPickerId.value = parentId
+    dirPickerCrumbs.value = res.breadcrumbs
+    dirPickerFolders.value = res.items.filter(i => i.isDir)
+  }
+  finally {
+    dirPickerLoading.value = false
+  }
+}
+
+function toggleDirPicker() {
+  dirPickerOpen.value = !dirPickerOpen.value
+  if (dirPickerOpen.value)
+    loadPickerDir(editRootId.value > 0 ? editRootId.value : 0)
+}
+
+function confirmDirPick() {
+  editRootId.value = dirPickerId.value
+  editRootName.value = dirPickerId.value === 0
+    ? '全部网盘（根目录）'
+    : (dirPickerCrumbs.value[dirPickerCrumbs.value.length - 1]?.name || '选定目录')
+  dirPickerOpen.value = false
+}
+
+async function saveEdit() {
+  if (!editingToken.value)
+    return
+  const n = editName.value.trim()
+  if (!n)
+    return toast('请输入设备或应用名称')
+  savingEdit.value = true
+  try {
+    await updateWebdavToken(editingToken.value.id, {
+      name: n,
+      rootNodeId: editRootId.value,
+      readonly: editReadonly.value,
+    })
+    toast('凭证设置已更新', 'success')
+    editingToken.value = null
+    dirPickerOpen.value = false
+    await load()
+  }
+  finally {
+    savingEdit.value = false
+  }
+}
+
 function remove(item: IWebdavToken) {
   confirmDelete('吊销凭证', `确定吊销「${item.name}」的 WebDAV 凭证吗？`, async () => {
     await deleteWebdavToken(item.id)
+    if (editingToken.value?.id === item.id)
+      cancelEdit()
     toast('已吊销', 'success')
     load()
   }, '吊销')
@@ -79,7 +161,7 @@ function remove(item: IWebdavToken) {
 <template>
   <wd-popup
     v-model="open" position="center" :z-index="1000" closable
-    custom-style="width: 94vw; max-width: 560px; border-radius: 16px;"
+    custom-style="width: 94vw; max-width: 580px; border-radius: 16px;"
   >
     <view class="ot-dav">
       <view class="text-16px text-main font-600">
@@ -110,7 +192,74 @@ function remove(item: IWebdavToken) {
         </view>
       </view>
 
-      <view class="mt-4 border border-[var(--ot-border)] rounded-10px p-3">
+      <!-- 编辑现有凭证（可见目录范围 / 名称 / 权限） -->
+      <view v-if="editingToken" class="mt-3 border border-[var(--wot-color-theme)]/40 rounded-10px bg-[var(--ot-fill)] p-3">
+        <view class="flex items-center justify-between">
+          <text class="text-13px text-main font-600">编辑凭证：{{ editingToken.username }}</text>
+          <text class="cursor-pointer text-12px text-muted hover:text-main" @click="cancelEdit">取消</text>
+        </view>
+        <view class="mt-2 flex items-center gap-2">
+          <input v-model="editName" class="ot-input flex-1" placeholder="设备名称" :maxlength="40">
+          <wd-button size="small" :loading="savingEdit" @click="saveEdit">
+            保存
+          </wd-button>
+        </view>
+        <view class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-12px">
+          <view class="min-w-0 flex items-center gap-1.5">
+            <text class="shrink-0 text-muted">可见目录：</text>
+            <text class="truncate text-main font-500">{{ editRootName }}</text>
+            <text class="shrink-0 cursor-pointer text-[var(--wot-color-theme)] font-500" @click="toggleDirPicker">
+              {{ dirPickerOpen ? '收起' : '更改目录' }}
+            </text>
+          </view>
+          <label class="flex cursor-pointer items-center gap-1.5 text-sub" @click="editReadonly = !editReadonly">
+            <wd-switch v-model="editReadonly" size="16px" @click.stop />
+            <text>仅只读</text>
+          </label>
+        </view>
+
+        <!-- 目录浏览选择器 -->
+        <view v-if="dirPickerOpen" class="mt-2.5 border border-[var(--ot-border)] rounded-8px bg-[var(--ot-card)] p-2.5">
+          <view class="flex flex-wrap items-center gap-1 text-11px">
+            <text class="cursor-pointer text-[var(--wot-color-theme)] font-500" @click="loadPickerDir(0)">
+              全部网盘（根目录）
+            </text>
+            <template v-for="c in dirPickerCrumbs" :key="c.id">
+              <text class="text-muted">/</text>
+              <text class="cursor-pointer text-main hover:text-[var(--wot-color-theme)]" @click="loadPickerDir(c.id)">
+                {{ c.name }}
+              </text>
+            </template>
+          </view>
+          <scroll-view scroll-y class="mt-2 max-h-140px">
+            <view v-if="dirPickerLoading" class="py-4 text-center text-11px text-muted">
+              加载目录中…
+            </view>
+            <view v-else-if="!dirPickerFolders.length" class="py-3 text-center text-11px text-muted">
+              当前目录下没有子文件夹
+            </view>
+            <view
+              v-for="f in dirPickerFolders" :key="f.id"
+              class="flex cursor-pointer items-center gap-2 rounded-6px px-2 py-1.5 text-12px hover:bg-[var(--ot-fill)]"
+              @click="loadPickerDir(f.id)"
+            >
+              <view class="i-carbon-folder text-15px text-amber-500" />
+              <text class="min-w-0 flex-1 truncate text-main">{{ f.name }}</text>
+              <view class="i-carbon-chevron-right text-13px text-muted" />
+            </view>
+          </scroll-view>
+          <view class="mt-2 flex items-center justify-between border-t border-[var(--ot-border)] pt-2">
+            <text class="text-11px text-muted">
+              将挂载为根目录的文件夹：{{ dirPickerId === 0 ? '全部网盘（根目录）' : (dirPickerCrumbs[dirPickerCrumbs.length - 1]?.name || '当前目录') }}
+            </text>
+            <wd-button size="small" type="primary" @click="confirmDirPick">
+              选定此目录
+            </wd-button>
+          </view>
+        </view>
+      </view>
+
+      <view v-else class="mt-4 border border-[var(--ot-border)] rounded-10px p-3">
         <view class="text-13px text-main font-600">
           新建访问凭证
         </view>
@@ -157,7 +306,18 @@ function remove(item: IWebdavToken) {
               {{ item.lastUsedAt ? `最近使用 ${dayjs(item.lastUsedAt * 1000).format('MM-DD HH:mm')}` : '尚未使用' }}
             </view>
           </view>
-          <view class="i-carbon-trash-can shrink-0 cursor-pointer p-1.5 text-16px text-muted hover:text-red-500" @click="remove(item)" />
+          <view class="flex shrink-0 items-center gap-1">
+            <view
+              class="i-carbon-edit cursor-pointer p-1.5 text-16px text-muted hover:text-[var(--wot-color-theme)]"
+              title="编辑可见目录与权限"
+              @click="startEdit(item)"
+            />
+            <view
+              class="i-carbon-trash-can cursor-pointer p-1.5 text-16px text-muted hover:text-red-500"
+              title="吊销"
+              @click="remove(item)"
+            />
+          </view>
         </view>
       </scroll-view>
 

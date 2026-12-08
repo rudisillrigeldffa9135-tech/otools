@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { HospitalAdmission, HospitalEntry, HospitalMedication } from './types'
 import {
+  buildHandoffMarkdown,
   buildHospitalMarkdown,
   calcHospitalDays,
+  calcInfusionEta,
   calcPostOpDays,
   extractLabTrends,
+  extractPendingReminders,
   inferLabFlag,
   resolveIoWindow,
   summarizeExpenses,
+  summarizeExpensesByCategory,
   summarizeIoEntries,
 } from './calc'
 
@@ -132,5 +136,49 @@ describe('hospital calc', () => {
     expect(wbc?.points.length).toBe(2)
     expect(wbc?.points[0].value).toBe(14.2)
     expect(wbc?.points[1].value).toBe(8.1)
+  })
+
+  it('computes expense breakdown, pending reminders, infusion ETA, and handoff brief', () => {
+    const entries: HospitalEntry[] = [
+      { id: 1, admissionId: 1, entryType: 'expense', recordedAt: 1700000000, payload: { kind: 'charge', amountCents: 30000, category: '药品费' }, createdAt: 0, updatedAt: 0 },
+      { id: 2, admissionId: 1, entryType: 'expense', recordedAt: 1700000100, payload: { kind: 'charge', amountCents: 10000, category: '检查检验费' }, createdAt: 0, updatedAt: 0 },
+      { id: 3, admissionId: 1, entryType: 'nursing', recordedAt: 1700000200, payload: { category: '留置针/导尿管更换', detail: '右手留置针', tubeDueDate: '2026-12-01' }, createdAt: 0, updatedAt: 0 },
+      { id: 4, admissionId: 1, entryType: 'round', recordedAt: 1700000300, payload: { doctor: '李主任', summary: '恢复良好', todos: ['明早空腹抽血'] }, createdAt: 0, updatedAt: 0 },
+      { id: 5, admissionId: 1, entryType: 'talk', recordedAt: 1700000400, payload: { speaker: '管床医生', topic: '出院评估', keyPoints: '准备复查', questions: ['出院后多久复查血常规？'] }, createdAt: 0, updatedAt: 0 },
+    ]
+    const breakdown = summarizeExpensesByCategory(entries)
+    expect(breakdown[0]).toEqual({ category: '药品费', cents: 30000, ratio: 75 })
+    expect(breakdown[1]).toEqual({ category: '检查检验费', cents: 10000, ratio: 25 })
+
+    const reminders = extractPendingReminders(entries, '2026-12-01')
+    expect(reminders.length).toBe(3)
+    expect(reminders[0].kind).toBe('tube')
+    expect(reminders[0].urgent).toBe(true)
+
+    const eta = calcInfusionEta(250, 50, 20, new Date('2026-12-01T10:00:00').getTime())
+    expect(eta?.minutes).toBe(100)
+    expect(eta?.hoursText).toBe('1 小时 40 分钟')
+    expect(eta?.finishTimeText).toBe('11:40')
+
+    const adm: HospitalAdmission = {
+      id: 1,
+      patientName: '李某',
+      hospital: '协和',
+      department: '普外科',
+      bedNo: '12',
+      doctor: '李主任',
+      diagnosis: '术后恢复',
+      status: 'admitted',
+      admitDate: '2026-11-28',
+      dischargeDate: '',
+      surgeryDate: '2026-11-29',
+      notes: '',
+      sort: 0,
+      createdAt: 0,
+      updatedAt: 0,
+    }
+    const brief = buildHandoffMarkdown(adm, entries, [], [], new Date('2026-12-01T10:00:00').getTime())
+    expect(brief).toContain('【住院陪护交接班简报】李某')
+    expect(brief).toContain('明早空腹抽血')
   })
 })

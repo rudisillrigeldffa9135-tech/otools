@@ -3,9 +3,13 @@ import type {
   HospitalAdmission,
   HospitalEntry,
   HospitalMedication,
+  HospitalMedLog,
   IoEntryPayload,
   LabEntryPayload,
   LabFlag,
+  NursingEntryPayload,
+  RoundEntryPayload,
+  TalkEntryPayload,
   VitalEntryPayload,
 } from './types'
 import { ENTRY_TYPE_META, MED_ROUTE_OPTIONS } from './presets'
@@ -330,6 +334,202 @@ export function buildHospitalMarkdown(
       lines.push(`## 最近生命体征（${formatYmdHm(latestVital.recordedAt)}）`)
       lines.push(`- ${parts.join(' ｜ ')}`)
       lines.push('')
+    }
+  }
+
+  return lines.join('\n')
+}
+
+export interface ExpenseCategoryBreakdown {
+  category: string
+  cents: number
+  ratio: number
+}
+
+export function summarizeExpensesByCategory(entries: HospitalEntry[]): ExpenseCategoryBreakdown[] {
+  const map = new Map<string, number>()
+  let total = 0
+  for (const e of entries) {
+    if (e.entryType !== 'expense')
+      continue
+    const p = e.payload as ExpenseEntryPayload
+    if (p.kind !== 'charge')
+      continue
+    const amt = Math.max(0, Math.round(Number(p.amountCents) || 0))
+    if (amt <= 0)
+      continue
+    const cat = p.category || '其他费用'
+    map.set(cat, (map.get(cat) || 0) + amt)
+    total += amt
+  }
+  return Array.from(map.entries())
+    .map(([category, cents]) => ({
+      category,
+      cents,
+      ratio: total > 0 ? Math.round((cents / total) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b.cents - a.cents)
+}
+
+export interface HospitalReminderItem {
+  id: string
+  entryId: number
+  kind: 'tube' | 'todo' | 'question'
+  title: string
+  detail: string
+  dueDate?: string
+  daysLeft?: number
+  urgent: boolean
+}
+
+/** 提取管道到期提醒（<=3天或已超期）、查房待办与谈话待提问 */
+export function extractPendingReminders(entries: HospitalEntry[], refDate = todayYmd()): HospitalReminderItem[] {
+  const list: HospitalReminderItem[] = []
+  const sorted = entries.slice().sort((a, b) => b.recordedAt - a.recordedAt || b.id - a.id)
+
+  for (const e of sorted) {
+    if (e.entryType === 'nursing') {
+      const p = e.payload as NursingEntryPayload
+      if (p.tubeDueDate && isValidYmd(p.tubeDueDate)) {
+        const daysLeft = diffYmdDays(refDate, p.tubeDueDate)
+        if (daysLeft <= 3) {
+          list.push({
+            id: `tube-${e.id}`,
+            entryId: e.id,
+            kind: 'tube',
+            title: `${p.category}到期提醒`,
+            detail: p.detail || '请留意更换/拔除或联系护士评估',
+            dueDate: p.tubeDueDate,
+            daysLeft,
+            urgent: daysLeft <= 0,
+          })
+        }
+      }
+    }
+    else if (e.entryType === 'round') {
+      const p = e.payload as RoundEntryPayload
+      for (let i = 0; i < (p.todos?.length || 0); i++) {
+        const td = p.todos![i]?.trim()
+        if (td) {
+          list.push({
+            id: `todo-${e.id}-${i}`,
+            entryId: e.id,
+            kind: 'todo',
+            title: td,
+            detail: `${formatDateTime(e.recordedAt)} 查房待办`,
+            urgent: false,
+          })
+        }
+      }
+    }
+    else if (e.entryType === 'talk') {
+      const p = e.payload as TalkEntryPayload
+      for (let i = 0; i < (p.questions?.length || 0); i++) {
+        const q = p.questions![i]?.trim()
+        if (q) {
+          list.push({
+            id: `q-${e.id}-${i}`,
+            entryId: e.id,
+            kind: 'question',
+            title: q,
+            detail: `${p.topic || '医患沟通'} · 待提问`,
+            urgent: false,
+          })
+        }
+      }
+    }
+  }
+
+  return list.sort((a, b) => Number(b.urgent) - Number(a.urgent))
+}
+
+export interface InfusionCalcResult {
+  totalDrops: number
+  minutes: number
+  hoursText: string
+  finishTimeText: string
+}
+
+/** 输液滴速估算：体积(ml)、滴速(滴/分)、滴系数(默认20滴/ml) */
+export function calcInfusionEta(volumeMl: number, dropsPerMin: number, dropFactor = 20, nowMs = Date.now()): InfusionCalcResult | null {
+  if (!Number.isFinite(volumeMl) || !Number.isFinite(dropsPerMin) || !Number.isFinite(dropFactor))
+    return null
+  if (volumeMl <= 0 || dropsPerMin <= 0 || dropFactor <= 0)
+    return null
+  const totalDrops = Math.round(volumeMl * dropFactor)
+  const minutes = Math.round(totalDrops / dropsPerMin)
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  const hoursText = h > 0 ? `${h} 小时 ${m} 分钟` : `${m} 分钟`
+  const finish = new Date(nowMs + minutes * 60_000)
+  const hh = String(finish.getHours()).padStart(2, '0')
+  const mm = String(finish.getMinutes()).padStart(2, '0')
+  return {
+    totalDrops,
+    minutes,
+    hoursText,
+    finishTimeText: `${hh}:${mm}`,
+  }
+}
+
+/** 生成陪护交接班简报（适合家属换班微信发送） */
+export function buildHandoffMarkdown(
+  adm: HospitalAdmission,
+  entries: HospitalEntry[],
+  meds: HospitalMedication[],
+  medLogs: HospitalMedLog[],
+  nowMs = Date.now(),
+): string {
+  const refYmd = todayYmd(nowMs)
+  const nowDt = new Date(nowMs)
+  const anchorYmd = nowDt.getHours() < 7
+    ? todayYmd(new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() - 1).getTime())
+    : refYmd
+  const ioWin = resolveIoWindow('clinical7', anchorYmd)
+  const io = summarizeIoEntries(entries, ioWin.startSec, ioWin.endSec)
+  const days = calcHospitalDays(adm.admitDate, adm.dischargeDate, refYmd)
+  const postOp = calcPostOpDays(adm.surgeryDate, refYmd)
+
+  const todayStartSec = Math.floor(new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate(), 0, 0, 0).getTime() / 1000)
+  const todayLogs = medLogs.filter(l => l.takenAt >= todayStartSec)
+  const activeMeds = meds.filter(m => m.active)
+
+  const latestVital = entries
+    .filter((e): e is HospitalEntry<'vital'> => e.entryType === 'vital')
+    .sort((a, b) => b.recordedAt - a.recordedAt)[0]
+
+  const reminders = extractPendingReminders(entries, refYmd)
+
+  const lines: string[] = [
+    `【住院陪护交接班简报】${adm.patientName}（住院第 ${days} 天${postOp !== null ? ` · 术后第 ${postOp} 天` : ''}）`,
+    `班次出入量（${ioWin.label}）：入 ${io.inTotalMl}ml / 出 ${io.outTotalMl}ml / 净平衡 ${io.netMl >= 0 ? '+' : ''}${io.netMl}ml`,
+  ]
+
+  if (latestVital) {
+    const v = latestVital.payload as VitalEntryPayload
+    const parts: string[] = []
+    if (v.tempC != null)
+      parts.push(`体温 ${v.tempC}℃`)
+    if (v.sbp != null && v.dbp != null)
+      parts.push(`血压 ${v.sbp}/${v.dbp}`)
+    if (v.hr != null)
+      parts.push(`心率 ${v.hr}`)
+    if (v.spo2 != null)
+      parts.push(`血氧 ${v.spo2}%`)
+    if (v.glucose != null)
+      parts.push(`血糖 ${v.glucose}`)
+    if (parts.length)
+      lines.push(`最新体征（${formatDateTime(latestVital.recordedAt)}）：${parts.join(' · ')}`)
+  }
+
+  if (activeMeds.length > 0) {
+    lines.push(`在用医嘱 ${activeMeds.length} 项，今日已打卡 ${todayLogs.length} 次`)
+  }
+
+  if (reminders.length > 0) {
+    lines.push('待办与提醒：')
+    for (const r of reminders.slice(0, 6)) {
+      lines.push(`- ${r.title}（${r.detail}）`)
     }
   }
 

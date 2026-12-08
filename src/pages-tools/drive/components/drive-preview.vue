@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { PreviewKind } from '../utils'
 import { copyText } from '@/utils/common'
-import { formatBytes } from '../utils'
+import { triggerDownloadH5 } from '@/utils/download'
+import { extOf, formatBytes } from '../utils'
 
 const props = defineProps<{
   name: string
@@ -11,22 +12,52 @@ const props = defineProps<{
   downloadUrl: string
   textContent: string
   loading: boolean
+  hasPrev?: boolean
+  hasNext?: boolean
+}>()
+
+const emit = defineEmits<{
+  prev: []
+  next: []
 }>()
 
 const open = defineModel<boolean>({ required: true })
+const rawTextMode = ref(false)
+const AUDIO_TAG = 'audio'
+
+watch(() => props.name, () => {
+  rawTextMode.value = false
+})
+
+const fileExt = computed(() => extOf(props.name))
+
+const formattedJson = computed(() => {
+  if (props.kind !== 'text' || fileExt.value !== 'json' || !props.textContent)
+    return ''
+  try {
+    return JSON.stringify(JSON.parse(props.textContent), null, 2)
+  }
+  catch {
+    return ''
+  }
+})
+
+const csvRows = computed(() => {
+  if (props.kind !== 'text' || (fileExt.value !== 'csv' && fileExt.value !== 'tsv') || !props.textContent)
+    return []
+  const sep = fileExt.value === 'tsv' ? '\t' : ','
+  return props.textContent
+    .split(/\r?\n/)
+    .filter(l => l.trim().length > 0)
+    .slice(0, 200)
+    .map(line => line.split(sep).map(cell => cell.replace(/^"|"$/g, '')))
+})
 
 function triggerDownload() {
   if (!props.downloadUrl)
     return
   // #ifdef H5
-  const a = document.createElement('a')
-  a.href = props.downloadUrl
-  a.download = props.name
-  a.target = '_blank'
-  a.rel = 'noopener'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
+  triggerDownloadH5(props.downloadUrl, props.name)
   // #endif
   // #ifndef H5
   copyText(props.downloadUrl)
@@ -68,7 +99,7 @@ function triggerDownload() {
         <template v-else-if="kind === 'audio'">
           <view class="py-6">
             <!-- #ifdef H5 -->
-            <component :is="'audio'" :src="previewUrl" controls autoplay class="w-full" />
+            <component :is="AUDIO_TAG" :src="previewUrl" controls autoplay class="w-full" />
             <!-- #endif -->
             <!-- #ifndef H5 -->
             <view class="text-center text-13px text-muted">
@@ -88,8 +119,26 @@ function triggerDownload() {
           <!-- #endif -->
         </template>
         <template v-else-if="kind === 'text'">
-          <scroll-view scroll-y class="max-h-[60vh] rounded-10px bg-[var(--ot-fill)] p-3">
-            <text class="ot-mono whitespace-pre-wrap break-all text-12px text-main leading-20px" selectable user-select>{{ textContent }}</text>
+          <view v-if="csvRows.length && !rawTextMode" class="max-h-[60vh] overflow-auto rounded-10px bg-[var(--ot-fill)] p-2">
+            <view class="min-w-full text-11px">
+              <view
+                v-for="(row, rIdx) in csvRows"
+                :key="rIdx"
+                class="flex border-b border-[var(--ot-border)]"
+                :class="rIdx === 0 ? 'font-600 text-main bg-[var(--ot-card)]' : 'text-sub'"
+              >
+                <text
+                  v-for="(cell, cIdx) in row"
+                  :key="cIdx"
+                  class="min-w-80px flex-1 truncate px-2 py-1.5"
+                >
+                  {{ cell }}
+                </text>
+              </view>
+            </view>
+          </view>
+          <scroll-view v-else scroll-y class="max-h-[60vh] rounded-10px bg-[var(--ot-fill)] p-3">
+            <text class="ot-mono whitespace-pre-wrap break-all text-12px text-main leading-20px" selectable user-select>{{ (!rawTextMode && formattedJson) || textContent }}</text>
           </scroll-view>
         </template>
         <template v-else>
@@ -99,13 +148,32 @@ function triggerDownload() {
         </template>
       </view>
 
-      <view class="mt-4 flex flex-wrap justify-end gap-2">
-        <wd-button v-if="kind === 'text' && textContent" size="small" type="info" plain @click="copyText(textContent)">
-          复制内容
-        </wd-button>
-        <wd-button size="small" @click="triggerDownload">
-          下载文件
-        </wd-button>
+      <view class="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <view class="flex items-center gap-2">
+          <wd-button v-if="hasPrev" size="small" type="info" plain @click="emit('prev')">
+            上一个
+          </wd-button>
+          <wd-button v-if="hasNext" size="small" type="info" plain @click="emit('next')">
+            下一个
+          </wd-button>
+        </view>
+        <view class="flex flex-wrap items-center gap-2">
+          <wd-button
+            v-if="kind === 'text' && (csvRows.length || formattedJson)"
+            size="small"
+            type="info"
+            plain
+            @click="rawTextMode = !rawTextMode"
+          >
+            {{ rawTextMode ? '格式化视图' : '原始文本' }}
+          </wd-button>
+          <wd-button v-if="kind === 'text' && textContent" size="small" type="info" plain @click="copyText(textContent)">
+            复制内容
+          </wd-button>
+          <wd-button size="small" @click="triggerDownload">
+            下载文件
+          </wd-button>
+        </view>
       </view>
     </view>
   </wd-popup>

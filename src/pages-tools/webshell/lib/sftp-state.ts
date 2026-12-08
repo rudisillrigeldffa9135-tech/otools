@@ -2,6 +2,7 @@
  * 每个会话的 SFTP 状态（打开的 SFTP 通道、当前目录、传输任务），放在模块里，关闭文件面板后传输继续进行。
  */
 import type { SftpEntry } from './ssh'
+import { downloadBlobH5 } from '@/utils/download'
 import { getConn } from './sessions'
 import { joinPath, parseIdNames } from './util'
 
@@ -176,11 +177,7 @@ export async function downloadFile(key: string, generation: number, entry: SftpE
     }
     else {
       const blob = await readWhole(key, generation, path, t)
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
-      a.download = entry.name
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+      downloadBlobH5(blob, entry.name)
     }
     t.status = 'done'
   }
