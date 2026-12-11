@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { IPerson, ITodo, ITodoForm, ITodoList } from '@/api/todo'
 import type { Quadrant, SortMode, ViewKey } from './views'
+import { callAiAssist } from '@/api/ai'
 import { clearDoneTodos, completeTodo, createTodo, deleteTodo, getTodos, reorderTodos, updateTodo } from '@/api/todo'
 import { toast } from '@/utils/common'
 import { userKey } from '@/utils/user-storage'
@@ -256,6 +257,31 @@ async function quickAdd() {
   catch {}
   finally {
     adding.value = false
+  }
+}
+
+const aiSplitting = ref(false)
+async function aiSplitAdd() {
+  const raw = quickText.value.trim()
+  if (!raw || aiSplitting.value)
+    return
+  aiSplitting.value = true
+  try {
+    const res = await callAiAssist('todo_split', raw)
+    const steps = res.items?.length ? res.items : [raw]
+    for (const s of steps) {
+      const form: ITodoForm = {
+        title: s,
+        listId: currentList.value?.id ?? null,
+      }
+      const created = await createTodo(form)
+      todos.value.push(created)
+    }
+    quickText.value = ''
+    toast(`AI 已拆解并添加 ${steps.length} 条待办`, 'success')
+  }
+  finally {
+    aiSplitting.value = false
   }
 }
 
@@ -630,6 +656,9 @@ onUnload(() => clearInterval(poller))
             <view class="ot-todo__smart" :class="{ 'is-on': smartParse }" :title="smartParse ? '智能识别：开' : '智能识别：关'" @click="smartParse = !smartParse">
               <view class="i-carbon-magic-wand" />
             </view>
+            <wd-button size="small" plain :loading="aiSplitting" :disabled="!quickText.trim()" @click="aiSplitAdd">
+              AI拆解
+            </wd-button>
             <wd-button size="small" :loading="adding" :disabled="!quickText.trim()" @click="quickAdd">
               添加
             </wd-button>

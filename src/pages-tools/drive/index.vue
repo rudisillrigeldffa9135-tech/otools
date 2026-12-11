@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import type { IDriveBreadcrumb, IDriveNode, IDriveQuota } from '@/api/drive'
+import type { IDriveBreadcrumb, IDriveNode, IDriveQuota, IHfVersionItem } from '@/api/drive'
 import type { PreviewKind } from './utils'
 import dayjs from 'dayjs'
 import {
@@ -10,11 +10,13 @@ import {
   emptyDriveTrash,
   getDriveLinks,
   listDriveNodes,
+  listHfFileVersions,
   moveDriveNodes,
   previewDriveText,
   purgeDriveNodes,
   renameDriveNode,
   restoreDriveNodes,
+  restoreHfFileVersion,
   trashDriveNodes,
   uploadDriveFileH5,
 } from '@/api/drive'
@@ -54,7 +56,42 @@ const loading = ref(false)
 const rawItems = ref<IDriveNode[]>([])
 const breadcrumbs = ref<IDriveBreadcrumb[]>([])
 const quota = ref<IDriveQuota>({ used: 0, total: 5 * 1024 * 1024 * 1024, count: 0 })
+const availableProviders = ref<Array<'r2' | 'hf' | 'tg'>>(['r2'])
+const uploadProvider = ref<'' | 'r2' | 'hf' | 'tg'>('')
 const selectedIds = reactive(new Set<number>())
+const hfHistoryOpen = ref(false)
+const hfHistoryLoading = ref(false)
+const hfHistoryNode = ref<IDriveNode | null>(null)
+const hfVersions = ref<IHfVersionItem[]>([])
+
+async function openHfHistory(node: IDriveNode) {
+  hfHistoryNode.value = node
+  hfVersions.value = []
+  hfHistoryOpen.value = true
+  hfHistoryLoading.value = true
+  try {
+    const res = await listHfFileVersions(node.id)
+    hfVersions.value = res.versions
+  }
+  finally {
+    hfHistoryLoading.value = false
+  }
+}
+
+async function restoreHfVersion(commitId: string) {
+  if (!hfHistoryNode.value)
+    return
+  hfHistoryLoading.value = true
+  try {
+    await restoreHfFileVersion(hfHistoryNode.value.id, commitId)
+    toast('已回滚到选定版本', 'success')
+    hfHistoryOpen.value = false
+    load()
+  }
+  finally {
+    hfHistoryLoading.value = false
+  }
+}
 const dragging = ref(false)
 const uploads = ref<UploadTask[]>([])
 
@@ -94,6 +131,8 @@ async function load() {
     rawItems.value = res.items
     breadcrumbs.value = res.breadcrumbs
     quota.value = res.quota
+    if (res.storage?.availableProviders?.length)
+      availableProviders.value = res.storage.availableProviders
     selectedIds.clear()
   }
   finally {
@@ -293,6 +332,7 @@ async function enqueueFilesH5(files: FileList | File[]) {
         currentFolderId.value,
         (pct) => { task.progress = pct },
         controller.signal,
+        uploadProvider.value || undefined,
       )
       task.status = 'done'
       task.progress = 100
@@ -540,6 +580,24 @@ function openShare(node: IDriveNode | null) {
             <wd-button size="small" type="info" plain @click="openNewFolder">
               新建文件夹
             </wd-button>
+            <view v-if="availableProviders.length > 1" class="flex items-center gap-1 rounded-8px bg-[var(--ot-fill)] p-0.5 text-11px">
+              <text
+                class="cursor-pointer rounded-6px px-2 py-1"
+                :class="!uploadProvider ? 'bg-[var(--ot-surface)] text-main font-600 shadow-xs' : 'text-muted'"
+                @click="uploadProvider = ''"
+              >
+                自动
+              </text>
+              <text
+                v-for="p in availableProviders"
+                :key="p"
+                class="cursor-pointer rounded-6px px-2 py-1 uppercase"
+                :class="uploadProvider === p ? 'bg-[var(--ot-surface)] text-main font-600 shadow-xs' : 'text-muted'"
+                @click="uploadProvider = p"
+              >
+                {{ p }}
+              </text>
+            </view>
           </template>
           <template v-else>
             <wd-button size="small" type="error" plain :disabled="!items.length" @click="handleEmptyTrash">
@@ -674,8 +732,14 @@ function openShare(node: IDriveNode | null) {
               <view class="truncate text-14px text-main font-500">
                 {{ node.name }}
               </view>
-              <view class="mt-0.5 text-11px text-muted">
-                {{ node.isDir ? '文件夹' : formatBytes(node.size) }} · {{ dayjs(node.updatedAt * 1000).format('YYYY-MM-DD HH:mm') }}
+              <view class="mt-0.5 flex items-center gap-1.5 text-11px text-muted">
+                <text>{{ node.isDir ? '文件夹' : formatBytes(node.size) }} · {{ dayjs(node.updatedAt * 1000).format('YYYY-MM-DD HH:mm') }}</text>
+                <text
+                  v-if="!node.isDir && node.storageProvider"
+                  class="rounded bg-[var(--ot-fill)] px-1 py-0.2 text-[10px] font-600 uppercase"
+                >
+                  {{ node.storageProvider }}
+                </text>
               </view>
             </view>
 
@@ -688,6 +752,12 @@ function openShare(node: IDriveNode | null) {
                   @click="openNode(node)"
                 />
                 <view v-if="!node.isDir" class="i-carbon-download ot-drive__act" title="下载" @click="downloadNode(node)" />
+                <view
+                  v-if="!node.isDir && node.storageProvider === 'hf'"
+                  class="i-carbon-recently-viewed ot-drive__act"
+                  title="HF 历史版本"
+                  @click="openHfHistory(node)"
+                />
                 <view class="i-carbon-share ot-drive__act" title="分享" @click="openShare(node)" />
                 <view class="i-carbon-edit ot-drive__act" title="重命名" @click="openRename(node)" />
                 <view class="i-carbon-folder-move-to ot-drive__act" title="移动" @click="openPicker('move', [node.id])" />
@@ -862,6 +932,43 @@ function openShare(node: IDriveNode | null) {
       :current-folder-id="currentFolderId"
       :current-folder-name="currentFolderName"
     />
+
+    <!-- HF 历史版本弹窗 -->
+    <wd-popup v-model="hfHistoryOpen" position="center" custom-style="width: 90%; max-width: 520px; border-radius: 16px; padding: 16px;">
+      <view class="flex flex-col gap-3">
+        <view class="flex items-center justify-between">
+          <text class="text-15px text-main font-600">
+            HF 历史版本 · {{ hfHistoryNode?.name }}
+          </text>
+          <view class="i-carbon-close cursor-pointer text-18px text-muted" @click="hfHistoryOpen = false" />
+        </view>
+        <view v-if="hfHistoryLoading" class="py-6 text-center text-12px text-muted">
+          加载提交历史中…
+        </view>
+        <view v-else-if="!hfVersions.length" class="py-6 text-center text-12px text-muted">
+          暂无历史版本记录
+        </view>
+        <view v-else class="max-h-320px flex flex-col gap-2 overflow-y-auto">
+          <view
+            v-for="v in hfVersions"
+            :key="v.id"
+            class="flex items-center justify-between gap-2 border border-[var(--ot-border)] rounded-10px p-2.5"
+          >
+            <view class="min-w-0 flex-1">
+              <view class="truncate text-12px text-main font-500">
+                {{ v.title }}
+              </view>
+              <view class="text-11px text-muted font-mono">
+                {{ v.id.slice(0, 8) }} · {{ v.date ? dayjs(v.date).format('YYYY-MM-DD HH:mm') : '' }}
+              </view>
+            </view>
+            <wd-button size="small" plain @click="restoreHfVersion(v.id)">
+              回滚此版
+            </wd-button>
+          </view>
+        </view>
+      </view>
+    </wd-popup>
   </ot-tool-layout>
 </template>
 

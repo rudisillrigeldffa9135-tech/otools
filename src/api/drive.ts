@@ -10,6 +10,7 @@ export interface IDriveNode {
   size: number
   mime: string
   sha256: string
+  storageProvider?: 'r2' | 'hf' | 'tg'
   trashedAt: number | null
   createdAt: number
   updatedAt: number
@@ -32,6 +33,10 @@ export interface IDriveListResp {
   items: IDriveNode[]
   breadcrumbs: IDriveBreadcrumb[]
   quota: IDriveQuota
+  storage?: {
+    routingMode: string
+    availableProviders: Array<'r2' | 'hf' | 'tg'>
+  }
 }
 
 export interface IDriveShare {
@@ -165,6 +170,29 @@ export function deleteWebdavToken(id: number) {
   return http.delete<null>(`/drive/webdav/${id}`)
 }
 
+export function migrateDriveNode(id: number, targetProvider: 'r2' | 'hf' | 'tg') {
+  return http.post<IDriveNode>(`/drive/nodes/${id}/migrate`, { targetProvider })
+}
+
+export interface IHfVersionItem {
+  id: string
+  title: string
+  date: string
+  authors: string[]
+}
+
+export function listHfFileVersions(id: number) {
+  return http.get<{ nodeId: number, name: string, versions: IHfVersionItem[] }>(`/drive/nodes/${id}/hf-versions`)
+}
+
+export function restoreHfFileVersion(id: number, commitId: string) {
+  return http.post<IDriveNode>(`/drive/nodes/${id}/hf-restore`, { commitId })
+}
+
+export function dispatchSpaceTask(id: number, action: 'unzip' | 'thumbnail' | 'pdf2img' | 'ocr') {
+  return http.post<{ ok: boolean, action: string }>(`/drive/nodes/${id}/space-task`, { action })
+}
+
 export function getSharedDrive(code: string, folderId = 0, password = '') {
   const query: Record<string, string | number> = {}
   if (folderId > 0)
@@ -235,6 +263,7 @@ export async function uploadDriveFileH5(
   parentId: number,
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
+  provider?: 'r2' | 'hf' | 'tg',
 ): Promise<IDriveNode> {
   const base = getEnvBaseUrl()
   const mime = file.type || 'application/octet-stream'
@@ -259,7 +288,8 @@ export async function uploadDriveFileH5(
 
   // <= 50 MB：直接流式上传
   if (file.size <= DRIVE_DIRECT_LIMIT) {
-    const qs = `parentId=${parentId}&sha256=${encodeURIComponent(sha256)}`
+    const providerParam = provider ? `&provider=${encodeURIComponent(provider)}` : ''
+    const qs = `parentId=${parentId}&sha256=${encodeURIComponent(sha256)}${providerParam}`
     const res = await xhrUpload(
       `${base}/drive/upload?${qs}`,
       'POST',
@@ -278,14 +308,16 @@ export async function uploadDriveFileH5(
     return parsed.data
   }
 
-  // > 50 MB：R2 Multipart 分片上传
-  const init = await http.post<{ uploadId: string, key: string, name: string, mime: string }>('/drive/multipart/init', {
+  // > 50 MB：Multipart 分片上传（R2 10 MB / TG 18 MB）
+  const init = await http.post<{ uploadId: string, key: string, name: string, mime: string, chunkSize?: number }>('/drive/multipart/init', {
     parentId,
     name: file.name,
     size: file.size,
     mime,
+    provider: provider || undefined,
   })
-  const totalParts = Math.ceil(file.size / MULTIPART_CHUNK_SIZE)
+  const chunkSize = init.chunkSize && init.chunkSize > 0 ? init.chunkSize : MULTIPART_CHUNK_SIZE
+  const totalParts = Math.ceil(file.size / chunkSize)
   const partLoaded = Array.from({ length: totalParts }, () => 0)
   const parts: { partNumber: number, etag: string }[] = Array.from({ length: totalParts })
   let nextIdx = 0
@@ -302,8 +334,8 @@ export async function uploadDriveFileH5(
           throw new Error('上传已取消')
         const idx = nextIdx++
         const partNumber = idx + 1
-        const start = idx * MULTIPART_CHUNK_SIZE
-        const chunk = file.slice(start, Math.min(file.size, start + MULTIPART_CHUNK_SIZE))
+        const start = idx * chunkSize
+        const chunk = file.slice(start, Math.min(file.size, start + chunkSize))
         const qs = `uploadId=${encodeURIComponent(init.uploadId)}&key=${encodeURIComponent(init.key)}&partNumber=${partNumber}`
         const res = await xhrUpload(
           `${base}/drive/multipart/part?${qs}`,

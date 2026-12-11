@@ -12,6 +12,7 @@ import { requireUser } from './auth'
 import { decryptJson, encryptJson } from './crypto'
 import { ApiError, now, readJson } from './lib'
 import { computeRowNextRemind, decryptSub, decryptSubRecord, parseRowRemindDays } from './subscription'
+import { sendTgMessage } from './storage/tg-notify'
 import { isPushServiceUrl, sendPush } from './webpush'
 
 /**
@@ -62,7 +63,10 @@ export async function notify(env: Env, userId: number, kind: string, refId: numb
   await env.DB.prepare('INSERT INTO notifications (user_id, kind, ref_id, data, created_at) VALUES (?, ?, ?, ?, ?)')
     .bind(userId, kind, refId, await encryptJson(env.VAULT_KEY, userId, content), t)
     .run()
-  await push(env, userId, { ...content, tag: `${kind}-${refId ?? t}` })
+  await Promise.all([
+    push(env, userId, { ...content, tag: `${kind}-${refId ?? t}` }),
+    sendTgMessage(env, content.title, content.body).catch(() => false),
+  ])
 }
 
 async function push(env: Env, userId: number, content: NotifyContent & { tag: string }) {

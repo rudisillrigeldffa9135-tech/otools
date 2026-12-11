@@ -5,7 +5,6 @@ import {
   checkQuota,
   copyNodeTo,
   createDirNode,
-  driveBucket,
   driveObjectKey,
   listChildNodes,
   MAX_DIRECT_UPLOAD_SIZE,
@@ -14,9 +13,10 @@ import {
   resolveNodeByPath,
   sanitizeDriveName,
   sanitizeMime,
-  serveR2Range,
+  serveStorageRange,
   trashNodeIds,
 } from './drive'
+import { resolveTargetProvider, storageDelete, storagePut } from './storage/router'
 import { ApiError, now } from './lib'
 import { assertNotLimited, clientKey, recordFailure } from './ratelimit'
 
@@ -271,13 +271,12 @@ export async function handleWebdav(req: Request, env: Env): Promise<Response> {
 
       case 'GET':
       case 'HEAD': {
-        const r2 = driveBucket(env)
         const found = await resolveNodeByPath(env, userId, rootId, segments)
         if (!found)
           return new Response('Not Found', { status: 404 })
         if (found.node.is_dir)
           return new Response('Directory', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
-        return serveR2Range(req, r2, found.node, false)
+        return serveStorageRange(req, env, found.node, false)
       }
 
       case 'MKCOL': {
@@ -301,7 +300,6 @@ export async function handleWebdav(req: Request, env: Env): Promise<Response> {
       case 'PUT': {
         if (!segments.length)
           return new Response('Method Not Allowed', { status: 405 })
-        const r2 = driveBucket(env)
         const parentSegs = segments.slice(0, -1)
         const name = sanitizeDriveName(segments[segments.length - 1])
         const parent = await resolveNodeByPath(env, userId, rootId, parentSegs)
@@ -321,11 +319,12 @@ export async function handleWebdav(req: Request, env: Env): Promise<Response> {
         const mime = sanitizeMime(req.headers.get('Content-Type'))
         const key = driveObjectKey(userId)
         let size = 0
+        let bodyData: ReadableStream<Uint8Array> | ArrayBuffer | Uint8Array
         if (declaredSize === 0 || !req.body) {
-          await r2.put(key, new Uint8Array(0), { httpMetadata: { contentType: mime } })
+          bodyData = new Uint8Array(0)
         }
         else if (declaredSize > 0) {
-          await r2.put(key, req.body, { httpMetadata: { contentType: mime } })
+          bodyData = req.body as ReadableStream<Uint8Array>
           size = declaredSize
         }
         else {
@@ -334,14 +333,23 @@ export async function handleWebdav(req: Request, env: Env): Promise<Response> {
           if (size > MAX_DIRECT_UPLOAD_SIZE * 2)
             return new Response('Payload Too Large', { status: 413 })
           await checkQuota(env, userId, size)
-          await r2.put(key, buf, { httpMetadata: { contentType: mime } })
+          bodyData = buf
         }
 
+        const { provider } = await resolveTargetProvider(env, size)
+        const ref = await storagePut(env, provider, key, bodyData, { mime })
+
         try {
-          await putFileNodeFromDav(env, userId, parent.node.id, name, { size, mime, r2Key: key })
+          await putFileNodeFromDav(env, userId, parent.node.id, name, {
+            size,
+            mime,
+            r2Key: ref.key,
+            storageProvider: ref.provider,
+            storageMeta: ref.meta || '',
+          })
         }
         catch (e) {
-          await r2.delete(key).catch(() => {})
+          await storageDelete(env, [ref]).catch(() => {})
           throw e
         }
         return new Response(null, { status: existing ? 204 : 201 })

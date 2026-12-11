@@ -5,6 +5,7 @@ import type { OutlineItem } from './markdown'
 import dayjs from 'dayjs'
 import { createNote, deleteNote, getNote, listFolders, listNotes, shareNote, unshareNote, updateNote } from '@/api/notes'
 import { copyText, toast } from '@/utils/common'
+import { callAiAssist } from '@/api/ai'
 import { userKey } from '@/utils/user-storage'
 import { createTodo } from '@/api/todo'
 import { getSharePageUrl } from '@/utils/site'
@@ -692,6 +693,36 @@ function exportMarkdown() {
   // #endif
 }
 
+const aiLoading = ref(false)
+async function runNoteAi(action: 'summarize' | 'translate' | 'tags') {
+  const c = current.value
+  if (!c?.content?.trim())
+    return toast('便签内容为空')
+  if (aiLoading.value)
+    return
+  aiLoading.value = true
+  try {
+    const res = await callAiAssist(action, c.content.slice(0, 10000))
+    const label = action === 'summarize' ? 'AI 摘要' : action === 'translate' ? 'AI 翻译' : 'AI 标签'
+    uni.showModal({
+      title: label,
+      content: res.result,
+      confirmText: '追加到末尾',
+      cancelText: '关闭',
+      success: (m) => {
+        if (m.confirm && current.value) {
+          const prefix = action === 'tags' ? '\n\n标签：' : `\n\n> **${label}**：\n> `
+          current.value.content = `${current.value.content}${prefix}${res.result.replace(/\n/g, '\n> ')}`
+          setEditorText(current.value.content)
+        }
+      },
+    })
+  }
+  finally {
+    aiLoading.value = false
+  }
+}
+
 /* ---------------- 全屏编辑 ---------------- */
 
 const fullscreen = ref(false)
@@ -1164,6 +1195,12 @@ const showList = computed(() => wide.value || !current.value)
           </view>
           <view class="ot-notes__action" @click="tasksToTodos">
             <view class="i-carbon-task-add" />转为待办
+          </view>
+          <view class="ot-notes__action" @click="runNoteAi('summarize')">
+            <view class="i-carbon-watson-machine-learning" />{{ aiLoading ? 'AI处理中' : 'AI摘要' }}
+          </view>
+          <view class="ot-notes__action" @click="runNoteAi('translate')">
+            <view class="i-carbon-translate" />AI翻译
           </view>
           <view class="ot-notes__action" @click="exportMarkdown">
             <!-- #ifdef H5 -->

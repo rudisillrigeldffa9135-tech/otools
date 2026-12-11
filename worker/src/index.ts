@@ -26,6 +26,13 @@ import * as paste from './paste'
 import * as rates from './rates'
 import * as shortlink from './shortlink'
 import * as site from './site'
+import * as storageAdmin from './storage/admin'
+import { runD1Backup } from './storage/backup'
+import { runR2ColdMigration } from './storage/cold-migrate'
+import { aiAssist } from './storage/hf-ai'
+import { listHfFileVersions, restoreHfFileVersion } from './storage/hf-history'
+import { dispatchSpaceTask, handleSpaceCallback } from './storage/hf-space'
+import { handleTgWebhook } from './storage/tg-webhook'
 import * as subscription from './subscription'
 import * as todo from './todo'
 import * as vault from './vault'
@@ -68,6 +75,18 @@ route('GET', '/api/site/config', site.publicSiteConfig)
 route('GET', '/api/admin/site', site.getAdminSiteSettings)
 route('PUT', '/api/admin/site', site.updateAdminSiteSettings)
 route('POST', '/api/admin/site/probe', site.probeShareOrigin)
+
+route('GET', '/api/admin/storage', storageAdmin.getAdminStorage)
+route('PUT', '/api/admin/storage', storageAdmin.updateAdminStorage)
+route('POST', '/api/admin/storage/probe', storageAdmin.probeAdminStorage)
+route('POST', '/api/admin/storage/backup', storageAdmin.triggerAdminBackup)
+route('GET', '/api/admin/storage/backup/download', storageAdmin.downloadAdminBackup)
+route('POST', '/api/admin/storage/cold-migrate', storageAdmin.triggerAdminColdMigrate)
+route('POST', '/api/admin/storage/tg-webhook', storageAdmin.registerAdminTgWebhook)
+
+route('POST', '/api/tg/webhook', handleTgWebhook)
+route('POST', '/api/ai/assist', aiAssist)
+route('POST', '/api/storage/space-callback', handleSpaceCallback)
 
 route('GET', '/api/admin/users', admin.listUsers)
 route('POST', '/api/admin/users', admin.createUser)
@@ -234,6 +253,10 @@ route('POST', '/api/drive/multipart/complete', drive.multipartComplete)
 route('DELETE', '/api/drive/multipart/abort', drive.multipartAbort)
 route('GET', '/api/drive/nodes/:id/link', drive.getDownloadLink)
 route('GET', '/api/drive/nodes/:id/text', drive.previewText)
+route('POST', '/api/drive/nodes/:id/migrate', drive.migrateNodeStorage)
+route('GET', '/api/drive/nodes/:id/hf-versions', listHfFileVersions)
+route('POST', '/api/drive/nodes/:id/hf-restore', restoreHfFileVersion)
+route('POST', '/api/drive/nodes/:id/space-task', dispatchSpaceTask)
 route('GET', '/api/drive/raw/:id', drive.downloadRaw)
 route('HEAD', '/api/drive/raw/:id', drive.downloadRaw)
 route('GET', '/api/drive/shares', drive.listShares)
@@ -295,6 +318,8 @@ async function cleanup(env: Env) {
   const reminded = await notify.dispatchReminders(env)
   await notify.cleanupNotifications(env)
   await webshell.cleanupWebshell(env)
+  await runR2ColdMigration(env, false).catch(e => console.error('冷迁移异常:', e))
+  await runD1Backup(env, false).catch(e => console.error('D1 备份异常:', e))
   await env.DB.batch([
     env.DB.prepare('DELETE FROM pastes WHERE expires_at > 0 AND expires_at <= ?').bind(t),
     env.DB.prepare('DELETE FROM rate_limits WHERE reset_at <= ?').bind(t),

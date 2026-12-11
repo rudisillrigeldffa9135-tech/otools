@@ -18,6 +18,11 @@ export interface Env {
   WEBSHELL_ALLOW_PRIVATE?: string
   /** 轻网盘每用户默认空间配额（字节），默认 5 GB */
   DRIVE_QUOTA_BYTES?: string
+  /** 可选环境变量兜底：Hugging Face Token / Repo、Telegram Bot Token / Chat ID */
+  HF_TOKEN?: string
+  HF_REPO?: string
+  TG_BOT_TOKEN?: string
+  TG_CHAT_ID?: string
 }
 
 export type Role = 'admin' | 'user'

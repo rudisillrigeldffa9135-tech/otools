@@ -3,6 +3,7 @@ import type { ISiteProbeResult } from '@/api/site'
 import { getAdminSiteSettings, probeShareOrigin, updateAdminSiteSettings } from '@/api/site'
 import { useAppStore } from '@/store/app'
 import { copyText, toast } from '@/utils/common'
+import StoragePanel from './components/storage-panel.vue'
 
 definePage({
   style: { navigationBarTitleText: '站点设置' },
@@ -276,5 +277,8 @@ async function save() {
         <text>3. 保存上方配置后点击「检测连通性」，确认返回绿色提示即可全站生效。</text>
       </view>
     </ot-panel>
+
+    <!-- 多存储引擎可视化、配置与接入教程 -->
+    <StoragePanel />
   </view>
 </template>

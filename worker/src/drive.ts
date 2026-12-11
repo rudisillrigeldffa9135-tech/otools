@@ -1,10 +1,14 @@
 import type { Env, SessionUser } from './lib'
+import type { StorageObjectRef, StorageProviderId } from './storage/types'
 import { optionalUser, requireUser } from './auth'
 import { hashPassword, randomToken, sha256Hex, toBase64, verifyPassword } from './crypto'
 import { sanitizeName } from './files'
 import { ApiError, isUniqueViolation, now, pbkdf2Iterations, readJson, str } from './lib'
 import { normalizeCode, randomPasteCode } from './paste'
 import { assertNotLimited, clientKey, recordFailure } from './ratelimit'
+import { getStorageConfig } from './storage/config'
+import { assertAnyStorageAvailable, isProviderAvailable, resolveTargetProvider, storageDelete, storageGet, storagePut } from './storage/router'
+import { saveStorageChunks, tgSendChunk } from './storage/tg'
 
 /**
  * 轻网盘：逻辑目录树存 D1，文件实体存 R2（drive/{userId}/{uuid}）。
@@ -32,6 +36,8 @@ export interface DriveNodeRow {
   mime: string
   sha256: string
   r2_key: string
+  storage_provider?: StorageProviderId
+  storage_meta?: string
   trashed_at: number
   created_at: number
   updated_at: number
@@ -66,6 +72,14 @@ export function driveBucket(env: Env) {
   return env.FILES
 }
 
+export function nodeStorageRef(node: Pick<DriveNodeRow, 'r2_key' | 'storage_provider' | 'storage_meta'>): StorageObjectRef {
+  return {
+    provider: node.storage_provider || 'r2',
+    key: node.r2_key,
+    meta: node.storage_meta || '',
+  }
+}
+
 export function driveQuotaLimit(env: Env) {
   const n = Number(env.DRIVE_QUOTA_BYTES)
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_DRIVE_QUOTA
@@ -96,6 +110,7 @@ export function toNodeDto(row: DriveNodeRow) {
     size: row.size,
     mime: row.mime,
     sha256: row.sha256,
+    storageProvider: (row.storage_provider || 'r2') as StorageProviderId,
     trashedAt: row.trashed_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -189,24 +204,29 @@ async function collectSubtreeIds(env: Env, userId: number, rootIds: number[], tr
   return [...all]
 }
 
-async function deleteUnusedR2Keys(env: Env, keys: string[]) {
-  const unique = [...new Set(keys.filter(Boolean))]
-  if (!unique.length || !env.FILES)
+async function deleteUnusedStorageObjects(env: Env, refs: StorageObjectRef[]) {
+  const byKey = new Map<string, StorageObjectRef>()
+  for (const r of refs) {
+    if (r.key)
+      byKey.set(`${r.provider}:${r.key}`, r)
+  }
+  const unique = [...byKey.values()]
+  if (!unique.length)
     return
-  const toDelete: string[] = []
-  for (let i = 0; i < unique.length; i += 80) {
-    const chunk = unique.slice(i, i + 80)
+  const toDelete: StorageObjectRef[] = []
+  const keys = unique.map(u => u.key)
+  for (let i = 0; i < keys.length; i += 80) {
+    const chunk = keys.slice(i, i + 80)
     const { results } = await env.DB.prepare(
       `SELECT r2_key FROM drive_nodes WHERE r2_key IN (${chunk.map(() => '?').join(',')})`,
     ).bind(...chunk).all<{ r2_key: string }>()
     const stillUsed = new Set(results.map(r => r.r2_key))
-    for (const k of chunk) {
-      if (!stillUsed.has(k))
-        toDelete.push(k)
+    for (const u of unique) {
+      if (chunk.includes(u.key) && !stillUsed.has(u.key))
+        toDelete.push(u)
     }
   }
-  for (let i = 0; i < toDelete.length; i += 1000)
-    await env.FILES.delete(toDelete.slice(i, i + 1000))
+  await storageDelete(env, toDelete)
 }
 
 async function resolveUniqueName(env: Env, userId: number, parentId: number, desired: string) {
@@ -268,6 +288,9 @@ export async function listNodes(req: Request, env: Env) {
   }
 
   const quota = await getQuotaInfo(env, user.id)
+  const cfg = await getStorageConfig(env)
+  const availableProviders: StorageProviderId[] = (['r2', 'hf', 'tg'] as StorageProviderId[])
+    .filter(id => isProviderAvailable(env, cfg, id))
   const items = await Promise.all(rows.map(async (r) => {
     const dto = toNodeDto(r)
     if (!r.is_dir && !r.trashed_at) {
@@ -285,6 +308,10 @@ export async function listNodes(req: Request, env: Env) {
     items,
     breadcrumbs,
     quota,
+    storage: {
+      routingMode: cfg.routingMode,
+      availableProviders,
+    },
   }
 }
 
@@ -388,9 +415,9 @@ async function copySingleTree(env: Env, userId: number, src: DriveNodeRow, targe
   const t = now()
   const name = await resolveUniqueName(env, userId, targetParentId, desiredName)
   const created = await env.DB.prepare(
-    `INSERT INTO drive_nodes (user_id, parent_id, is_dir, name, size, mime, sha256, r2_key, trashed_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING *`,
-  ).bind(userId, targetParentId, src.is_dir, name, src.size, src.mime, src.sha256, src.r2_key, t, t).first<DriveNodeRow>()
+    `INSERT INTO drive_nodes (user_id, parent_id, is_dir, name, size, mime, sha256, r2_key, storage_provider, storage_meta, trashed_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING *`,
+  ).bind(userId, targetParentId, src.is_dir, name, src.size, src.mime, src.sha256, src.r2_key, src.storage_provider || 'r2', src.storage_meta || '', t, t).first<DriveNodeRow>()
   if (src.is_dir) {
     const { results } = await env.DB.prepare(
       'SELECT * FROM drive_nodes WHERE user_id = ? AND parent_id = ? AND trashed_at = 0',
@@ -511,19 +538,19 @@ export async function purgeNodesByIds(env: Env, userId: number, ids: number[]) {
   const allIds = await collectSubtreeIds(env, userId, ids)
   if (!allIds.length)
     return 0
-  const r2Keys: string[] = []
+  const refs: StorageObjectRef[] = []
   for (let i = 0; i < allIds.length; i += 80) {
     const chunk = allIds.slice(i, i + 80)
     const { results } = await env.DB.prepare(
-      `SELECT r2_key FROM drive_nodes WHERE user_id = ? AND r2_key != '' AND id IN (${chunk.map(() => '?').join(',')})`,
-    ).bind(userId, ...chunk).all<{ r2_key: string }>()
+      `SELECT r2_key, storage_provider, storage_meta FROM drive_nodes WHERE user_id = ? AND r2_key != '' AND id IN (${chunk.map(() => '?').join(',')})`,
+    ).bind(userId, ...chunk).all<Pick<DriveNodeRow, 'r2_key' | 'storage_provider' | 'storage_meta'>>()
     for (const r of results)
-      r2Keys.push(r.r2_key)
+      refs.push(nodeStorageRef(r))
     await env.DB.prepare(
       `DELETE FROM drive_nodes WHERE user_id = ? AND id IN (${chunk.map(() => '?').join(',')})`,
     ).bind(userId, ...chunk).run()
   }
-  await deleteUnusedR2Keys(env, r2Keys)
+  await deleteUnusedStorageObjects(env, refs)
   return allIds.length
 }
 
@@ -551,7 +578,7 @@ async function upsertFileNode(
   userId: number,
   parentId: number,
   name: string,
-  meta: { size: number, mime: string, sha256: string, r2Key: string },
+  meta: { size: number, mime: string, sha256: string, r2Key: string, storageProvider?: StorageProviderId, storageMeta?: string },
   overwrite = false,
 ) {
   await ensureParentDir(env, userId, parentId)
@@ -560,38 +587,40 @@ async function upsertFileNode(
     'SELECT * FROM drive_nodes WHERE user_id = ? AND parent_id = ? AND name = ? AND trashed_at = 0',
   ).bind(userId, parentId, safeName).first<DriveNodeRow>()
 
+  const provider = meta.storageProvider || 'r2'
+  const storageMeta = meta.storageMeta || ''
   const t = now()
   if (existing) {
     if (existing.is_dir)
       throw new ApiError(409, `同名文件夹「${safeName}」已存在`)
     if (overwrite) {
-      const oldKey = existing.r2_key
+      const oldRef = nodeStorageRef(existing)
       const updated = await env.DB.prepare(
-        `UPDATE drive_nodes SET size = ?, mime = ?, sha256 = ?, r2_key = ?, updated_at = ?
+        `UPDATE drive_nodes SET size = ?, mime = ?, sha256 = ?, r2_key = ?, storage_provider = ?, storage_meta = ?, updated_at = ?
          WHERE id = ? AND user_id = ? RETURNING *`,
-      ).bind(meta.size, meta.mime, meta.sha256, meta.r2Key, t, existing.id, userId).first<DriveNodeRow>()
-      if (oldKey && oldKey !== meta.r2Key)
-        await deleteUnusedR2Keys(env, [oldKey])
+      ).bind(meta.size, meta.mime, meta.sha256, meta.r2Key, provider, storageMeta, t, existing.id, userId).first<DriveNodeRow>()
+      if (oldRef.key && oldRef.key !== meta.r2Key)
+        await deleteUnusedStorageObjects(env, [oldRef])
       return updated!
     }
     const uniqueName = await resolveUniqueName(env, userId, parentId, safeName)
     const inserted = await env.DB.prepare(
-      `INSERT INTO drive_nodes (user_id, parent_id, is_dir, name, size, mime, sha256, r2_key, trashed_at, created_at, updated_at)
-       VALUES (?, ?, 0, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING *`,
-    ).bind(userId, parentId, uniqueName, meta.size, meta.mime, meta.sha256, meta.r2Key, t, t).first<DriveNodeRow>()
+      `INSERT INTO drive_nodes (user_id, parent_id, is_dir, name, size, mime, sha256, r2_key, storage_provider, storage_meta, trashed_at, created_at, updated_at)
+       VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING *`,
+    ).bind(userId, parentId, uniqueName, meta.size, meta.mime, meta.sha256, meta.r2Key, provider, storageMeta, t, t).first<DriveNodeRow>()
     return inserted!
   }
 
   const inserted = await env.DB.prepare(
-    `INSERT INTO drive_nodes (user_id, parent_id, is_dir, name, size, mime, sha256, r2_key, trashed_at, created_at, updated_at)
-     VALUES (?, ?, 0, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING *`,
-  ).bind(userId, parentId, safeName, meta.size, meta.mime, meta.sha256, meta.r2Key, t, t).first<DriveNodeRow>()
+    `INSERT INTO drive_nodes (user_id, parent_id, is_dir, name, size, mime, sha256, r2_key, storage_provider, storage_meta, trashed_at, created_at, updated_at)
+     VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING *`,
+  ).bind(userId, parentId, safeName, meta.size, meta.mime, meta.sha256, meta.r2Key, provider, storageMeta, t, t).first<DriveNodeRow>()
   return inserted!
 }
 
 export async function instantUpload(req: Request, env: Env) {
   const user = await requireUser(req, env)
-  driveBucket(env)
+  await assertAnyStorageAvailable(env)
   const body = await readJson(req)
   const parentId = Number(body.parentId ?? 0)
   const name = str(body.name, '文件名', { required: true, max: 200 })
@@ -604,9 +633,9 @@ export async function instantUpload(req: Request, env: Env) {
   await checkQuota(env, user.id, size)
 
   const hit = await env.DB.prepare(
-    `SELECT r2_key, size, mime FROM drive_nodes
+    `SELECT r2_key, storage_provider, storage_meta, size, mime FROM drive_nodes
      WHERE user_id = ? AND sha256 = ? AND size = ? AND is_dir = 0 AND trashed_at = 0 AND r2_key != '' LIMIT 1`,
-  ).bind(user.id, sha256, size).first<{ r2_key: string, size: number, mime: string }>()
+  ).bind(user.id, sha256, size).first<Pick<DriveNodeRow, 'r2_key' | 'storage_provider' | 'storage_meta' | 'size' | 'mime'>>()
   if (!hit)
     return { hit: false as const, node: null }
 
@@ -615,13 +644,15 @@ export async function instantUpload(req: Request, env: Env) {
     mime: mime !== 'application/octet-stream' ? mime : hit.mime,
     sha256,
     r2Key: hit.r2_key,
+    storageProvider: hit.storage_provider || 'r2',
+    storageMeta: hit.storage_meta || '',
   })
   return { hit: true as const, node: toNodeDto(node) }
 }
 
 export async function uploadFile(req: Request, env: Env) {
   const user = await requireUser(req, env)
-  const r2 = driveBucket(env)
+  await assertAnyStorageAvailable(env)
   const url = new URL(req.url)
   const contentType = req.headers.get('Content-Type') || ''
 
@@ -630,8 +661,9 @@ export async function uploadFile(req: Request, env: Env) {
   let size = 0
   let mime = 'application/octet-stream'
   let sha256 = (url.searchParams.get('sha256') || '').trim().toLowerCase()
+  let preferredProvider = url.searchParams.get('provider') || ''
   const overwrite = url.searchParams.get('overwrite') === '1'
-  let key = ''
+  let ref: StorageObjectRef
 
   if (contentType.startsWith('multipart/form-data')) {
     const declared = Number(req.headers.get('Content-Length') || 0)
@@ -648,12 +680,14 @@ export async function uploadFile(req: Request, env: Env) {
     size = file.size
     mime = sanitizeMime(file.type)
     sha256 = String(form.get('sha256') || sha256).trim().toLowerCase()
+    preferredProvider = String(form.get('provider') || preferredProvider || '')
     if (size > MAX_DIRECT_UPLOAD_SIZE)
       throw new ApiError(413, `单次上传最大 ${MAX_DIRECT_UPLOAD_SIZE / 1024 / 1024} MB，请使用分片上传`)
     await ensureParentDir(env, user.id, parentId)
     await checkQuota(env, user.id, size)
-    key = driveObjectKey(user.id)
-    await r2.put(key, file.stream(), { httpMetadata: { contentType: mime } })
+    const { provider } = await resolveTargetProvider(env, size, preferredProvider || null)
+    const key = driveObjectKey(user.id)
+    ref = await storagePut(env, provider, key, file.stream() as ReadableStream<Uint8Array>, { mime })
   }
   else {
     if (!Number.isInteger(parentId) || parentId < 0)
@@ -672,28 +706,36 @@ export async function uploadFile(req: Request, env: Env) {
     mime = sanitizeMime(contentType)
     await ensureParentDir(env, user.id, parentId)
     await checkQuota(env, user.id, size)
-    key = driveObjectKey(user.id)
-    await r2.put(key, req.body, { httpMetadata: { contentType: mime } })
+    const { provider } = await resolveTargetProvider(env, size, preferredProvider || null)
+    const key = driveObjectKey(user.id)
+    ref = await storagePut(env, provider, key, req.body as ReadableStream<Uint8Array>, { mime })
   }
 
   try {
-    const node = await upsertFileNode(env, user.id, parentId, name, { size, mime, sha256, r2Key: key }, overwrite)
+    const node = await upsertFileNode(env, user.id, parentId, name, {
+      size,
+      mime,
+      sha256,
+      r2Key: ref.key,
+      storageProvider: ref.provider,
+      storageMeta: ref.meta || '',
+    }, overwrite)
     return toNodeDto(node)
   }
   catch (e) {
-    await r2.delete(key).catch(() => {})
+    await storageDelete(env, [ref]).catch(() => {})
     throw e
   }
 }
 
 export async function multipartInit(req: Request, env: Env) {
   const user = await requireUser(req, env)
-  const r2 = driveBucket(env)
   const body = await readJson(req)
   const parentId = Number(body.parentId ?? 0)
   const name = sanitizeDriveName(str(body.name, '文件名', { required: true, max: 200 }))
   const size = Number(body.size ?? 0)
   const mime = sanitizeMime(str(body.mime, 'mime', { max: 120 }))
+  const preferred = str(body.provider, 'provider', { max: 16 })
   if (!Number.isInteger(parentId) || parentId < 0 || !Number.isFinite(size) || size <= 0)
     throw new ApiError(400, '参数不正确')
   if (size > MAX_MULTIPART_FILE_SIZE)
@@ -701,19 +743,38 @@ export async function multipartInit(req: Request, env: Env) {
   await ensureParentDir(env, user.id, parentId)
   await checkQuota(env, user.id, size)
 
+  const { provider, cfg } = await resolveTargetProvider(env, size, preferred || null)
   const key = driveObjectKey(user.id)
+
+  if (provider === 'tg') {
+    return {
+      uploadId: `tg:${crypto.randomUUID()}`,
+      key,
+      name,
+      mime,
+      provider: 'tg' as StorageProviderId,
+      chunkSize: cfg.tgChunkSize,
+    }
+  }
+
+  if (provider === 'hf') {
+    throw new ApiError(400, 'Hugging Face 后端单次直传上限 50 MB；超过 50 MB 的大文件请选择 R2 或 Telegram 分片存储')
+  }
+
+  const r2 = driveBucket(env)
   const upload = await r2.createMultipartUpload(key, { httpMetadata: { contentType: mime } })
   return {
     uploadId: upload.uploadId,
     key,
     name,
     mime,
+    provider: 'r2' as StorageProviderId,
+    chunkSize: 10 * 1024 * 1024,
   }
 }
 
 export async function multipartPart(req: Request, env: Env) {
   const user = await requireUser(req, env)
-  const r2 = driveBucket(env)
   const url = new URL(req.url)
   const uploadId = url.searchParams.get('uploadId') || ''
   const key = url.searchParams.get('key') || ''
@@ -724,6 +785,20 @@ export async function multipartPart(req: Request, env: Env) {
     throw new ApiError(400, '分片编号不正确')
   if (!req.body)
     throw new ApiError(400, '缺少分片内容')
+
+  if (uploadId.startsWith('tg:')) {
+    const cfg = await getStorageConfig(env)
+    const buf = new Uint8Array(await req.arrayBuffer())
+    if (buf.byteLength > cfg.tgChunkSize + 1024 * 1024)
+      throw new ApiError(413, 'Telegram 分片大小超出限制')
+    const sent = await tgSendChunk(cfg, buf, `${key.split('/').pop() || 'file'}.part${partNumber - 1}`)
+    return {
+      partNumber,
+      etag: `${sent.fileId}|${sent.messageId}|${sent.size}`,
+    }
+  }
+
+  const r2 = driveBucket(env)
   const upload = r2.resumeMultipartUpload(key, uploadId)
   const uploaded = await upload.uploadPart(partNumber, req.body)
   return { partNumber: uploaded.partNumber, etag: uploaded.etag }
@@ -731,7 +806,6 @@ export async function multipartPart(req: Request, env: Env) {
 
 export async function multipartComplete(req: Request, env: Env) {
   const user = await requireUser(req, env)
-  const r2 = driveBucket(env)
   const body = await readJson(req)
   const uploadId = str(body.uploadId, 'uploadId', { required: true, max: 500 })
   const key = str(body.key, 'key', { required: true, max: 300 })
@@ -745,17 +819,60 @@ export async function multipartComplete(req: Request, env: Env) {
     throw new ApiError(403, '无权操作该上传任务')
   if (!Array.isArray(body.parts) || !body.parts.length)
     throw new ApiError(400, '缺少分片列表')
-  const parts = body.parts.map((p: any) => ({
-    partNumber: Number(p.partNumber),
-    etag: String(p.etag || ''),
-  }))
+  const parts = body.parts
+    .map((p: any) => ({
+      partNumber: Number(p.partNumber),
+      etag: String(p.etag || ''),
+    }))
+    .sort((a, b) => a.partNumber - b.partNumber)
   await ensureParentDir(env, user.id, parentId)
   await checkQuota(env, user.id, size)
 
+  if (uploadId.startsWith('tg:')) {
+    const t = now()
+    let offset = 0
+    const chunks = parts.map((p, idx) => {
+      const [fileId, msgIdStr, szStr] = p.etag.split('|')
+      const chunkSize = Number(szStr) || 0
+      const messageId = Number(msgIdStr) || 0
+      if (!fileId || chunkSize <= 0)
+        throw new ApiError(400, `分片 ${p.partNumber} 元数据无效`)
+      const rec = {
+        object_key: key,
+        chunk_index: idx,
+        chunk_size: chunkSize,
+        offset_start: offset,
+        offset_end: offset + chunkSize - 1,
+        remote_id: fileId,
+        message_id: messageId,
+        created_at: t,
+      }
+      offset += chunkSize
+      return rec
+    })
+    await saveStorageChunks(env, chunks)
+    try {
+      const node = await upsertFileNode(env, user.id, parentId, name, {
+        size,
+        mime,
+        sha256,
+        r2Key: key,
+        storageProvider: 'tg',
+        storageMeta: JSON.stringify({ chunks: chunks.length, total: offset }),
+      }, overwrite)
+      return toNodeDto(node)
+    }
+    catch (e) {
+      await storageDelete(env, [{ provider: 'tg', key }]).catch(() => {})
+      throw e
+    }
+  }
+
+  const r2 = driveBucket(env)
   const upload = r2.resumeMultipartUpload(key, uploadId)
   await upload.complete(parts)
   try {
-    const node = await upsertFileNode(env, user.id, parentId, name, { size, mime, sha256, r2Key: key }, overwrite)
+    const node = await upsertFileNode(env, user.id, parentId, name, { size, mime, sha256, r2Key: key, storageProvider: 'r2' }, overwrite)
     return toNodeDto(node)
   }
   catch (e) {
@@ -766,13 +883,15 @@ export async function multipartComplete(req: Request, env: Env) {
 
 export async function multipartAbort(req: Request, env: Env) {
   const user = await requireUser(req, env)
-  const r2 = driveBucket(env)
   const url = new URL(req.url)
   const uploadId = url.searchParams.get('uploadId') || ''
   const key = url.searchParams.get('key') || ''
   if (!uploadId || !key.startsWith(`drive/${user.id}/`))
     throw new ApiError(403, '无权操作该上传任务')
-  await r2.resumeMultipartUpload(key, uploadId).abort().catch(() => {})
+  if (!uploadId.startsWith('tg:')) {
+    const r2 = driveBucket(env)
+    await r2.resumeMultipartUpload(key, uploadId).abort().catch(() => {})
+  }
   return null
 }
 
@@ -849,10 +968,10 @@ export function parseHttpRange(rangeHeader: string | null, totalSize: number): {
   return { offset: start, length: end - start + 1 }
 }
 
-export async function serveR2Range(
+export async function serveStorageRange(
   req: Request,
-  r2: R2Bucket,
-  node: Pick<DriveNodeRow, 'r2_key' | 'name' | 'mime' | 'size' | 'updated_at'>,
+  env: Env,
+  node: Pick<DriveNodeRow, 'r2_key' | 'storage_provider' | 'storage_meta' | 'name' | 'mime' | 'size' | 'updated_at'>,
   inline = false,
 ) {
   const rangeHeader = req.headers.get('Range')
@@ -878,25 +997,22 @@ export async function serveR2Range(
     return new Response(null, { status: 200, headers })
   }
 
-  const obj = parsed
-    ? await r2.get(node.r2_key, { range: { offset: parsed.offset, length: parsed.length } })
-    : await r2.get(node.r2_key)
+  const obj = await storageGet(env, nodeStorageRef(node), parsed || undefined)
   if (!obj)
     return new Response('文件实体不存在', { status: 404 })
 
-  if (obj.httpEtag)
-    headers.set('ETag', obj.httpEtag)
+  if (obj.etag)
+    headers.set('ETag', obj.etag)
   if (parsed) {
     headers.set('Content-Length', String(parsed.length))
     headers.set('Content-Range', `bytes ${parsed.offset}-${parsed.offset + parsed.length - 1}/${node.size}`)
     return new Response(obj.body, { status: 206, headers })
   }
-  headers.set('Content-Length', String(obj.size))
+  headers.set('Content-Length', String(obj.size || node.size))
   return new Response(obj.body, { status: 200, headers })
 }
 
 export async function downloadRaw(req: Request, env: Env, params: Record<string, string>) {
-  const r2 = driveBucket(env)
   const url = new URL(req.url)
   const token = url.searchParams.get('t') || ''
   const payload = await verifyPayload(env, token)
@@ -913,22 +1029,62 @@ export async function downloadRaw(req: Request, env: Env, params: Record<string,
     return new Response('文件不存在', { status: 404 })
 
   const inline = url.searchParams.get('inline') === '1'
-  return serveR2Range(req, r2, node, inline)
+  return serveStorageRange(req, env, node, inline)
 }
 
 export async function previewText(req: Request, env: Env, params: Record<string, string>) {
   const user = await requireUser(req, env)
-  const r2 = driveBucket(env)
   const node = await getActiveNode(env, user.id, Number(params.id))
   if (node.is_dir)
     throw new ApiError(400, '不能预览文件夹')
   if (node.size > MAX_TEXT_PREVIEW_BYTES)
     throw new ApiError(413, '文件超过 512 KB，请下载后查看')
-  const obj = await r2.get(node.r2_key)
-  if (!obj)
+  const obj = await storageGet(env, nodeStorageRef(node))
+  if (!obj || !obj.body)
     throw new ApiError(404, '文件实体不存在')
-  const text = await obj.text()
+  const text = await new Response(obj.body).text()
   return { name: node.name, size: node.size, text }
+}
+
+export async function migrateNodeStorage(req: Request, env: Env, params: Record<string, string>) {
+  const user = await requireUser(req, env)
+  const node = await getActiveNode(env, user.id, Number(params.id))
+  if (node.is_dir)
+    throw new ApiError(400, '暂不支持直接迁移文件夹，请选择具体文件')
+  const body = await readJson(req)
+  const target = str(body.targetProvider, '目标存储', { required: true, max: 16 }) as StorageProviderId
+  if (target !== 'r2' && target !== 'hf' && target !== 'tg')
+    throw new ApiError(400, '不支持的目标存储后端')
+  const curProvider = node.storage_provider || 'r2'
+  if (curProvider === target)
+    return toNodeDto(node)
+  if (node.size > MAX_DIRECT_UPLOAD_SIZE && target === 'hf')
+    throw new ApiError(400, 'Hugging Face 后端单文件迁移上限 50 MB')
+
+  const cfg = await getStorageConfig(env)
+  if (!isProviderAvailable(env, cfg, target))
+    throw new ApiError(400, `目标存储（${target.toUpperCase()}）未配置或未启用`)
+
+  const oldRef = nodeStorageRef(node)
+  const obj = await storageGet(env, oldRef)
+  if (!obj || !obj.body)
+    throw new ApiError(404, '源文件实体不存在，无法迁移')
+
+  const newKey = driveObjectKey(user.id)
+  const newRef = await storagePut(env, target, newKey, obj.body, { mime: node.mime })
+  const t = now()
+  try {
+    const updated = await env.DB.prepare(
+      `UPDATE drive_nodes SET r2_key = ?, storage_provider = ?, storage_meta = ?, updated_at = ?
+       WHERE id = ? AND user_id = ? RETURNING *`,
+    ).bind(newRef.key, newRef.provider, newRef.meta || '', t, node.id, user.id).first<DriveNodeRow>()
+    await deleteUnusedStorageObjects(env, [oldRef])
+    return toNodeDto(updated!)
+  }
+  catch (e) {
+    await storageDelete(env, [newRef]).catch(() => {})
+    throw e
+  }
 }
 
 /* ---------------- 外链分享 ---------------- */
@@ -1109,7 +1265,6 @@ export async function getSharedDrive(req: Request, env: Env, params: Record<stri
 }
 
 export async function downloadSharedFile(req: Request, env: Env, params: Record<string, string>) {
-  const r2 = driveBucket(env)
   const url = new URL(req.url)
   const token = url.searchParams.get('t') || ''
   const nodeId = Number(url.searchParams.get('nodeId') || 0)
@@ -1134,7 +1289,7 @@ export async function downloadSharedFile(req: Request, env: Env, params: Record<
   if (!inline && req.method === 'GET' && !req.headers.get('Range'))
     await env.DB.prepare('UPDATE drive_shares SET downloads = downloads + 1 WHERE id = ?').bind(share.id).run()
 
-  return serveR2Range(req, r2, node, inline)
+  return serveStorageRange(req, env, node, inline)
 }
 
 /* ---------------- WebDAV 凭证管理 ---------------- */
@@ -1310,7 +1465,7 @@ export async function putFileNodeFromDav(
   userId: number,
   parentId: number,
   name: string,
-  meta: { size: number, mime: string, r2Key: string },
+  meta: { size: number, mime: string, r2Key: string, storageProvider?: StorageProviderId, storageMeta?: string },
 ) {
   return upsertFileNode(env, userId, parentId, name, { ...meta, sha256: '' }, true)
 }
@@ -1322,17 +1477,17 @@ export async function cleanupDrive(env: Env) {
   const cutoff = t - TRASH_RETENTION_SECONDS
   let removed = 0
   const { results } = await env.DB.prepare(
-    'SELECT id, user_id, r2_key FROM drive_nodes WHERE trashed_at > 0 AND trashed_at <= ? LIMIT 500',
-  ).bind(cutoff).all<Pick<DriveNodeRow, 'id' | 'user_id' | 'r2_key'>>()
+    'SELECT id, user_id, r2_key, storage_provider, storage_meta FROM drive_nodes WHERE trashed_at > 0 AND trashed_at <= ? LIMIT 500',
+  ).bind(cutoff).all<Pick<DriveNodeRow, 'id' | 'user_id' | 'r2_key' | 'storage_provider' | 'storage_meta'>>()
 
   if (results.length) {
     const ids = results.map(r => r.id)
-    const keys = results.map(r => r.r2_key).filter(Boolean)
+    const refs = results.filter(r => r.r2_key).map(r => nodeStorageRef(r))
     for (let i = 0; i < ids.length; i += 80) {
       const chunk = ids.slice(i, i + 80)
       await env.DB.prepare(`DELETE FROM drive_nodes WHERE id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk).run()
     }
-    await deleteUnusedR2Keys(env, keys)
+    await deleteUnusedStorageObjects(env, refs)
     removed = results.length
   }
 
@@ -1345,10 +1500,10 @@ export async function cleanupDrive(env: Env) {
 
 export async function deleteUserDrive(env: Env, userId: number) {
   const { results } = await env.DB.prepare(
-    'SELECT r2_key FROM drive_nodes WHERE user_id = ? AND r2_key != \'\'',
-  ).bind(userId).all<{ r2_key: string }>()
+    'SELECT r2_key, storage_provider, storage_meta FROM drive_nodes WHERE user_id = ? AND r2_key != \'\'',
+  ).bind(userId).all<Pick<DriveNodeRow, 'r2_key' | 'storage_provider' | 'storage_meta'>>()
   await env.DB.prepare('DELETE FROM drive_nodes WHERE user_id = ?').bind(userId).run()
-  await deleteUnusedR2Keys(env, results.map(r => r.r2_key))
+  await deleteUnusedStorageObjects(env, results.map(r => nodeStorageRef(r)))
 }
 
 export function isValidOptionalUser(req: Request, env: Env): Promise<SessionUser | null> {
