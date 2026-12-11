@@ -98,9 +98,9 @@ export function getMusicRanks(source: 'kw' | 'wy' = 'wy') {
   )
 }
 
-export function getMusicLyric(source: string, id: string) {
+export function getMusicLyric(source: string, id: string, name = '', singer = '') {
   return http.get<{ lyric: string }>(
-    `/music/lyric?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`,
+    `/music/lyric?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}&singer=${encodeURIComponent(singer)}`,
   )
 }
 

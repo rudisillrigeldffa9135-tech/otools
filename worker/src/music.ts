@@ -161,6 +161,12 @@ export async function musicStream(req: Request, env: Env) {
 
   const headers = new Headers()
   headers.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36')
+  if (target.hostname.includes('kuwo.cn'))
+    headers.set('Referer', 'https://www.kuwo.cn/')
+  else if (target.hostname.includes('163.com') || target.hostname.includes('126.net'))
+    headers.set('Referer', 'https://music.163.com/')
+  else if (target.hostname.includes('kugou.com'))
+    headers.set('Referer', 'https://www.kugou.com/')
   const range = req.headers.get('Range')
   if (range)
     headers.set('Range', range)
@@ -567,65 +573,104 @@ export async function getMusicRanks(req: Request, env: Env) {
   return { source, list, cached: false }
 }
 
+async function fetchKuwoLyricById(musicId: string): Promise<string> {
+  const res = await fetch(`https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${encodeURIComponent(musicId)}&httpsStatus=1`, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X)',
+      'Referer': 'https://m.kuwo.cn/',
+    },
+    signal: AbortSignal.timeout(8000),
+  })
+  const data = await res.json().catch(() => null) as { data?: { lrclist?: Array<{ lineLyric?: string, time?: string }> } } | null
+  const lines = data?.data?.lrclist || []
+  return lines.map((line) => {
+    const sec = Number(line.time || 0)
+    const m = Math.floor(sec / 60)
+    const s = (sec % 60).toFixed(2).padStart(5, '0')
+    return `[${String(m).padStart(2, '0')}:${s}]${line.lineLyric || ''}`
+  }).join('\n')
+}
+
 export async function getMusicLyric(req: Request, env: Env) {
   await requireUser(req, env)
   const url = new URL(req.url)
   const source = url.searchParams.get('source') || 'kw'
-  const id = (url.searchParams.get('id') || '').trim()
-  if (!id)
+  const id = (url.searchParams.get('id') || '').trim().replace(/^MUSIC_/, '')
+  const name = (url.searchParams.get('name') || '').trim()
+  const singer = (url.searchParams.get('singer') || '').trim()
+  if (!id && !name)
     throw new ApiError(400, '缺少歌曲 ID')
 
-  if (source === 'wy') {
+  if (source === 'wy' && id) {
     const res = await fetch(`https://music.163.com/api/song/lyric?id=${encodeURIComponent(id)}&lv=1&kv=1&tv=-1`, {
-      headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://music.163.com/' },
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Referer': 'https://music.163.com/',
+      },
       signal: AbortSignal.timeout(8000),
     })
     const data = await res.json().catch(() => null) as { lrc?: { lyric?: string } } | null
-    return { lyric: data?.lrc?.lyric || '' }
+    if (data?.lrc?.lyric)
+      return { lyric: data.lrc.lyric }
   }
 
-  if (source === 'kg') {
+  if (source === 'kg' && id) {
     const searchRes = await fetch(`https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=&hash=${encodeURIComponent(id)}`, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(8000),
     })
     const searchData = await searchRes.json().catch(() => null) as { candidates?: Array<{ id?: string, accesskey?: string }> } | null
     const cand = searchData?.candidates?.[0]
-    if (!cand?.id || !cand?.accesskey)
-      return { lyric: '' }
-    const dlRes = await fetch(`https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(cand.id)}&accesskey=${encodeURIComponent(cand.accesskey)}&fmt=lrc&charset=utf8`, {
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      signal: AbortSignal.timeout(8000),
-    })
-    const dlData = await dlRes.json().catch(() => null) as { content?: string } | null
-    if (!dlData?.content)
-      return { lyric: '' }
-    try {
-      const bin = atob(dlData.content)
-      const bytes = new Uint8Array(bin.length)
-      for (let i = 0; i < bin.length; i++)
-        bytes[i] = bin.charCodeAt(i)
-      return { lyric: new TextDecoder().decode(bytes) }
-    }
-    catch {
-      return { lyric: '' }
+    if (cand?.id && cand?.accesskey) {
+      const dlRes = await fetch(`https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(cand.id)}&accesskey=${encodeURIComponent(cand.accesskey)}&fmt=lrc&charset=utf8`, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(8000),
+      })
+      const dlData = await dlRes.json().catch(() => null) as { content?: string } | null
+      if (dlData?.content) {
+        try {
+          const bin = atob(dlData.content)
+          const bytes = new Uint8Array(bin.length)
+          for (let i = 0; i < bin.length; i++)
+            bytes[i] = bin.charCodeAt(i)
+          const decoded = new TextDecoder().decode(bytes)
+          if (decoded)
+            return { lyric: decoded }
+        }
+        catch {}
+      }
     }
   }
 
-  // Kuwo lyric
-  const res = await fetch(`https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${encodeURIComponent(id)}&httpsStatus=1`, {
-    headers: { 'User-Agent': 'Mozilla/5.0' },
-    signal: AbortSignal.timeout(8000),
-  })
-  const data = await res.json().catch(() => null) as { data?: { lrclist?: Array<{ lineLyric?: string, time?: string }> } } | null
-  const lines = data?.data?.lrclist || []
-  const lrc = lines.map((line) => {
-    const sec = Number(line.time || 0)
-    const m = Math.floor(sec / 60)
-    const s = (sec % 60).toFixed(2).padStart(5, '0')
-    return `[${String(m).padStart(2, '0')}:${s}]${line.lineLyric || ''}`
-  }).join('\n')
-  return { lyric: lrc }
+  if (source === 'kw' && id) {
+    const kwLrc = await fetchKuwoLyricById(id)
+    if (kwLrc)
+      return { lyric: kwLrc }
+  }
+
+  // 跨平台兜底：当网易云/酷狗/QQ/咪咕接口受限或无歌词时，按歌名+歌手从酷我匹配歌词
+  if (name) {
+    const q = `${name} ${singer}`.trim()
+    const sRes = await fetch(`https://search.kuwo.cn/r.s?all=${encodeURIComponent(q)}&ft=music&itemset=web_2013&client=kt&cluster=0&strategy=2012&encoding=utf8&rformat=json&mobi=1&vipver=1&pn=0&rn=3`, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(7000),
+    }).catch(() => null)
+    if (sRes?.ok) {
+      const raw = await sRes.text()
+      try {
+        const parsed = JSON.parse(raw) as { abslist?: Array<{ MUSICRID?: string }> }
+        const firstId = String(parsed?.abslist?.[0]?.MUSICRID || '').replace(/^MUSIC_/, '').trim()
+        if (firstId) {
+          const fallbackLrc = await fetchKuwoLyricById(firstId)
+          if (fallbackLrc)
+            return { lyric: fallbackLrc }
+        }
+      }
+      catch {}
+    }
+  }
+
+  return { lyric: '' }
 }
 
 export async function addSongToPlaylist(req: Request, env: Env) {

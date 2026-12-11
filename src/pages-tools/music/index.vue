@@ -66,6 +66,7 @@ const selectedSourceId = ref<number>(0)
 const drawerTab = ref<'lyric' | 'queue'>('lyric')
 const audioMeta = ref<ParsedAudioMeta>({ lrcLines: [] })
 const onlineLyrics = ref<Array<{ time: number, text: string }>>([])
+const lyricLoading = ref(false)
 const audioTime = ref(0)
 
 // 导入表单
@@ -225,12 +226,27 @@ async function playSong(song: ILxSong, queueContext?: ILxSong[]) {
   audioTime.value = 0
 
   // 并发拉取在线歌词
-  getMusicLyric(song.source, song.id)
+  lyricLoading.value = true
+  getMusicLyric(song.source, song.id, song.name, song.singer)
     .then((res) => {
-      if (res?.lyric)
-        onlineLyrics.value = parseLrc(res.lyric)
+      if (res?.lyric) {
+        const parsed = parseLrc(res.lyric)
+        if (parsed.length) {
+          onlineLyrics.value = parsed
+        }
+        else {
+          onlineLyrics.value = res.lyric
+            .split(/\r?\n/)
+            .map(t => t.replace(/\[[^\]]*\]/g, '').trim())
+            .filter(Boolean)
+            .map(text => ({ time: 0, text }))
+        }
+      }
     })
     .catch(() => {})
+    .finally(() => {
+      lyricLoading.value = false
+    })
 
   try {
     let resolvedUrl = ''
@@ -262,9 +278,14 @@ async function playSong(song: ILxSong, queueContext?: ILxSong[]) {
       currentAudioUrl.value = resolvedUrl
     }
     // #ifdef H5
-    fetchEmbeddedAudioMeta(currentAudioUrl.value).then((meta) => {
-      audioMeta.value = meta
+    nextTick(() => {
+      audioRef.value?.play().catch(() => {})
     })
+    if (currentAudioUrl.value.startsWith('/') || currentAudioUrl.value.startsWith(getEnvBaseUrl())) {
+      fetchEmbeddedAudioMeta(currentAudioUrl.value).then((meta) => {
+        audioMeta.value = meta
+      })
+    }
     // #endif
   }
   finally {
@@ -445,11 +466,15 @@ async function handleImportSource() {
 
 async function handleToggleSource(src: IMusicSource) {
   await toggleMusicSource(src.id, !src.enabled)
+  if (src.enabled && selectedSourceId.value === src.id)
+    selectedSourceId.value = 0
   sources.value = await listMusicSources()
 }
 
 async function handleDeleteSource(src: IMusicSource) {
   await deleteMusicSource(src.id)
+  if (selectedSourceId.value === src.id)
+    selectedSourceId.value = 0
   sources.value = await listMusicSources()
   toast('已删除音源', 'success')
 }
@@ -891,7 +916,13 @@ function sourceTagLabel(s: string) {
         :class="playerFullscreen ? 'flex flex-1 flex-col overflow-hidden' : ''"
       >
         <!-- 全屏歌曲封面与信息头 -->
-        <view v-if="playerFullscreen" class="mb-3 flex flex-col items-center gap-2 pt-2">
+        <view v-if="playerFullscreen" class="relative mb-3 flex flex-col items-center gap-2 pt-2">
+          <view
+            class="absolute right-0 top-0 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+            @click="playerFullscreen = false"
+          >
+            收起全屏
+          </view>
           <image
             v-if="currentCover"
             :src="currentCover"
@@ -933,6 +964,12 @@ function sourceTagLabel(s: string) {
               {{ q }}
             </view>
             <view
+              class="rounded bg-emerald-50 px-2 py-0.5 text-[10px] text-emerald-600 dark:bg-emerald-950/60"
+              @click="handleCollectSong(currentSong!)"
+            >
+              + 收藏
+            </view>
+            <view
               v-if="currentAudioUrl"
               class="rounded bg-amber-50 px-2 py-0.5 text-[10px] text-amber-600 dark:bg-amber-950/60"
               @click="handleSaveToDrive"
@@ -951,7 +988,10 @@ function sourceTagLabel(s: string) {
           class="rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60"
           :class="playerFullscreen ? 'flex-1 min-h-0' : 'h-44'"
         >
-          <view v-if="!displayLrcLines.length" class="py-12 text-xs text-slate-400">
+          <view v-if="lyricLoading && !displayLrcLines.length" class="py-12 text-xs text-slate-400">
+            正在加载歌词...
+          </view>
+          <view v-else-if="!displayLrcLines.length" class="py-12 text-xs text-slate-400">
             暂无同步歌词
           </view>
           <view v-else class="space-y-1.5">

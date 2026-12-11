@@ -23,7 +23,12 @@ export function resolveMusicUrlInSandbox(
       return
     }
 
-    const plainSong = JSON.parse(JSON.stringify(song))
+    const rawSong = JSON.parse(JSON.stringify(song))
+    const plainSong = {
+      ...rawSong,
+      songmid: rawSong.songmid || rawSong.meta?.songId || rawSong.id,
+      hash: rawSong.hash || rawSong.meta?.hash || rawSong.id,
+    }
     const prelude = `
       (() => {
         const __EVENT_NAMES = { inited: 'inited', request: 'request', updateAlert: 'updateAlert' };
@@ -128,9 +133,16 @@ export function resolveMusicUrlInSandbox(
           },
           request(url, options, cb) {
             if (typeof options === 'function') { cb = options; options = {}; }
+            const opts = options || {};
+            let reqUrl = String(url || '');
+            if (opts.qs && typeof opts.qs === 'object') {
+              const sep = reqUrl.includes('?') ? '&' : '?';
+              const q = Object.entries(opts.qs).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(String(v ?? ''))).join('&');
+              if (q) reqUrl += sep + q;
+            }
             const id = ++__httpSeq;
             __pendingHttp.set(id, cb);
-            self.postMessage({ type: 'http', id, url, options: options || {} });
+            self.postMessage({ type: 'http', id, url: reqUrl, options: opts });
             return () => __pendingHttp.delete(id);
           },
           utils: {
