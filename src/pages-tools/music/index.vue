@@ -2,18 +2,22 @@
 import type { ILxSong, IMusicPlaylist, IMusicPoolItem, IMusicSource } from '@/api/music'
 import type { ParsedAudioMeta } from '@/pages-tools/drive/lib/audio-lyrics'
 import {
+  addSongToPlaylist,
   deleteMusicPlaylist,
   deleteMusicSource,
+  getMusicLyric,
+  getMusicRanks,
   importMusicPlaylists,
   importMusicSource,
   listMusicPlaylists,
   listMusicPool,
   listMusicSources,
   saveMusicToDrive,
+  searchMusic,
   syncMusicPool,
   toggleMusicSource,
 } from '@/api/music'
-import { fetchEmbeddedAudioMeta } from '@/pages-tools/drive/lib/audio-lyrics'
+import { fetchEmbeddedAudioMeta, parseLrc } from '@/pages-tools/drive/lib/audio-lyrics'
 import { copyText, toast } from '@/utils/common'
 import { parseLxPlaylistBytes, parseLxPlaylistJson } from './lib/lx-import'
 import { resolveMusicUrlInSandbox } from './lib/lx-sandbox'
@@ -22,34 +26,54 @@ definePage({
   style: { navigationBarTitleText: '在线音乐' },
 })
 
-type MusicTab = 'playlists' | 'sources'
+type MusicTab = 'discover' | 'playlists' | 'sources'
+type PlayMode = 'order' | 'loop' | 'random'
+type SearchSource = 'kw' | 'kg' | 'wy'
 
-const activeTab = ref<MusicTab>('playlists')
+const activeTab = ref<MusicTab>('discover')
 const sources = ref<IMusicSource[]>([])
 const pool = ref<IMusicPoolItem[]>([])
 const playlists = ref<IMusicPlaylist[]>([])
 const activePlaylistId = ref<number>(0)
 const keyword = ref('')
 
+// 搜索与排行榜
+const searchSource = ref<SearchSource>('kw')
+const searchKw = ref('')
+const searching = ref(false)
+const searchResults = ref<ILxSong[]>([])
+const searchPage = ref(1)
+const rankSource = ref<'wy' | 'kw'>('wy')
+const rankSongs = ref<ILxSong[]>([])
+const loadingRanks = ref(false)
+
 // 播放器状态
 const AUDIO_TAG = 'audio'
 const audioRef = ref<HTMLAudioElement | null>(null)
 const currentSong = ref<ILxSong | null>(null)
 const currentAudioUrl = ref('')
+const playQueue = ref<ILxSong[]>([])
+const playMode = ref<PlayMode>('order')
 const quality = ref<'128k' | '320k' | 'flac'>('320k')
 const resolving = ref(false)
+const playerExpanded = ref(false)
+const drawerTab = ref<'lyric' | 'queue'>('lyric')
 const audioMeta = ref<ParsedAudioMeta>({ lrcLines: [] })
+const onlineLyrics = ref<Array<{ time: number, text: string }>>([])
 const audioTime = ref(0)
 
 // 导入表单
+const showImportBox = ref(false)
 const sourceInput = ref('')
 const importingSource = ref(false)
 const syncingPool = ref(false)
 const lxListPaste = ref('')
 const importingList = ref(false)
+const newPlaylistName = ref('')
 
 const enabledSources = computed(() => sources.value.filter(s => s.enabled))
 const currentPlaylist = computed(() => playlists.value.find(p => p.id === activePlaylistId.value) || playlists.value[0] || null)
+
 const currentSongs = computed<ILxSong[]>(() => {
   if (!currentPlaylist.value)
     return []
@@ -65,8 +89,17 @@ const currentSongs = computed<ILxSong[]>(() => {
   }
 })
 
+const displayLrcLines = computed(() => {
+  return onlineLyrics.value.length ? onlineLyrics.value : audioMeta.value.lrcLines
+})
+
+const currentCover = computed(() => {
+  const pic = (currentSong.value?.meta?.picUrl as string) || ''
+  return audioMeta.value.coverUrl || pic || ''
+})
+
 const activeLyricIdx = computed(() => {
-  const lines = audioMeta.value.lrcLines
+  const lines = displayLrcLines.value
   if (!lines.length)
     return -1
   let idx = -1
@@ -79,29 +112,98 @@ const activeLyricIdx = computed(() => {
   return idx
 })
 
+const playModeLabel = computed(() => {
+  if (playMode.value === 'loop')
+    return '单曲循环'
+  if (playMode.value === 'random')
+    return '随机播放'
+  return '列表顺序'
+})
+
+async function loadRanks() {
+  loadingRanks.value = true
+  try {
+    const res = await getMusicRanks(rankSource.value)
+    rankSongs.value = res.list || []
+  }
+  catch {
+    rankSongs.value = []
+  }
+  finally {
+    loadingRanks.value = false
+  }
+}
+
 async function loadAll() {
   const [srcRes, listRes] = await Promise.all([listMusicSources(), listMusicPlaylists()])
   sources.value = srcRes
   playlists.value = listRes
   if (!activePlaylistId.value && listRes.length)
     activePlaylistId.value = listRes[0].id
+  if (!rankSongs.value.length)
+    loadRanks()
 }
 
 onLoad(loadAll)
 
-watch(activeTab, (t) => {
-  if (t === 'sources' && !pool.value.length)
-    listMusicPool().then((res) => { pool.value = res })
-})
+async function handleSearch(page = 1) {
+  const kw = searchKw.value.trim()
+  if (!kw) {
+    searchResults.value = []
+    return
+  }
+  searching.value = true
+  searchPage.value = page
+  try {
+    const res = await searchMusic(kw, searchSource.value, page)
+    searchResults.value = res.list || []
+    if (!searchResults.value.length)
+      toast('未找到相关歌曲，可切换平台再试')
+  }
+  catch (e: any) {
+    toast(e?.message || '搜索失败')
+  }
+  finally {
+    searching.value = false
+  }
+}
 
-async function playSong(song: ILxSong) {
-  if (!enabledSources.value.length)
-    return toast('请先在「音源」Tab 导入并启用至少一个 LX 音源')
+function clearSearch() {
+  searchKw.value = ''
+  searchResults.value = []
+}
+
+function switchRankSource(src: 'wy' | 'kw') {
+  rankSource.value = src
+  loadRanks()
+}
+
+async function playSong(song: ILxSong, queueContext?: ILxSong[]) {
+  if (queueContext?.length)
+    playQueue.value = queueContext
+  else if (!playQueue.value.some(s => s.id === song.id && s.source === song.source))
+    playQueue.value = [song, ...playQueue.value.slice(0, 99)]
+
+  if (!enabledSources.value.length) {
+    toast('请先在「音源」Tab 启用至少一个 LX 音源')
+    activeTab.value = 'sources'
+    return
+  }
+
   currentSong.value = song
   resolving.value = true
   currentAudioUrl.value = ''
   audioMeta.value = { lrcLines: [] }
+  onlineLyrics.value = []
   audioTime.value = 0
+
+  // 并发拉取在线歌词
+  getMusicLyric(song.source, song.id)
+    .then((res) => {
+      if (res?.lyric)
+        onlineLyrics.value = parseLrc(res.lyric)
+    })
+    .catch(() => {})
 
   try {
     let resolvedUrl = ''
@@ -109,11 +211,12 @@ async function playSong(song: ILxSong) {
     for (const src of enabledSources.value) {
       try {
         const res = await resolveMusicUrlInSandbox(src.script, song, quality.value)
-        resolvedUrl = res.url
-        break
+        resolvedUrl = res?.url || ''
+        if (resolvedUrl)
+          break
       }
       catch (e: any) {
-        lastErr = e?.message || '解析失败'
+        lastErr = e?.message || '音源解析失败'
       }
     }
     if (!resolvedUrl)
@@ -130,13 +233,38 @@ async function playSong(song: ILxSong) {
   }
 }
 
+function togglePlayMode() {
+  const order: PlayMode[] = ['order', 'loop', 'random']
+  const idx = order.indexOf(playMode.value)
+  playMode.value = order[(idx + 1) % order.length]
+  toast(playModeLabel.value)
+}
+
 function playNext(step = 1) {
-  const list = currentSongs.value
+  const list = playQueue.value.length ? playQueue.value : currentSongs.value
   if (!list.length || !currentSong.value)
     return
-  const idx = list.findIndex(s => s.id === currentSong.value?.id)
+  if (playMode.value === 'random' && list.length > 1) {
+    const randIdx = Math.floor(Math.random() * list.length)
+    playSong(list[randIdx])
+    return
+  }
+  const idx = list.findIndex(s => s.id === currentSong.value?.id && s.source === currentSong.value?.source)
   const nextIdx = (idx + step + list.length) % list.length
   playSong(list[nextIdx])
+}
+
+function onAudioEnded() {
+  if (playMode.value === 'loop') {
+    // #ifdef H5
+    if (audioRef.value) {
+      audioRef.value.currentTime = 0
+      audioRef.value.play().catch(() => {})
+    }
+    // #endif
+    return
+  }
+  playNext(1)
 }
 
 function onAudioTimeUpdate(e: Event) {
@@ -152,6 +280,24 @@ function seekAudio(timeSec: number) {
     audioRef.value.play().catch(() => {})
   }
   // #endif
+}
+
+async function handleCollectSong(song: ILxSong) {
+  try {
+    const targetId = activePlaylistId.value || undefined
+    const res = await addSongToPlaylist({
+      playlistId: targetId,
+      name: targetId ? undefined : (newPlaylistName.value.trim() || '我喜欢的音乐'),
+      song,
+    })
+    toast(`已加入歌单「${res.name}」`, 'success')
+    playlists.value = await listMusicPlaylists()
+    if (!activePlaylistId.value)
+      activePlaylistId.value = res.playlistId
+  }
+  catch (e: any) {
+    toast(e?.message || '收藏失败')
+  }
 }
 
 async function handleSaveToDrive() {
@@ -181,6 +327,7 @@ function triggerLxFilePick() {
         return toast('未识别到有效的 LX Music 歌单数据')
       const res = await importMusicPlaylists(lists)
       toast(`成功导入 ${res.importedLists} 个歌单（共 ${res.importedSongs} 首）`, 'success')
+      showImportBox.value = false
       await loadAll()
     }
     catch (e: any) {
@@ -206,282 +353,582 @@ async function handlePasteLxList() {
     const res = await importMusicPlaylists(lists)
     toast(`成功导入 ${res.importedLists} 个歌单（共 ${res.importedSongs} 首）`, 'success')
     lxListPaste.value = ''
+    showImportBox.value = false
     await loadAll()
   }
   catch (e: any) {
-    toast(e?.message || 'JSON 格式不正确')
+    toast(e?.message || 'JSON 格式无效')
   }
   finally {
     importingList.value = false
   }
 }
 
+async function handleDeletePlaylist(pl: IMusicPlaylist) {
+  await deleteMusicPlaylist(pl.id)
+  if (activePlaylistId.value === pl.id)
+    activePlaylistId.value = 0
+  await loadAll()
+  toast('已删除歌单', 'success')
+}
+
 /* ---------------- 音源管理 & GitHub 音源池 ---------------- */
 
+async function switchTab(tab: MusicTab) {
+  activeTab.value = tab
+  if (tab === 'sources' && !pool.value.length)
+    pool.value = await listMusicPool()
+}
+
 async function handleImportSource() {
-  const val = sourceInput.value.trim()
-  if (!val)
-    return toast('请输入 LX 音源脚本 URL 或粘贴 JS 脚本')
+  if (!sourceInput.value.trim())
+    return toast('请输入音源脚本内容或直链 URL')
   importingSource.value = true
   try {
-    await importMusicSource(val)
-    toast('音源导入成功', 'success')
+    await importMusicSource(sourceInput.value.trim())
     sourceInput.value = ''
-    await loadAll()
+    sources.value = await listMusicSources()
+    toast('音源导入成功', 'success')
   }
   finally {
     importingSource.value = false
   }
 }
 
-async function handleImportFromPool(item: IMusicPoolItem) {
-  await importMusicSource(item.raw_url, item.name)
-  toast(`已导入音源「${item.name}」`, 'success')
-  await loadAll()
+async function handleToggleSource(src: IMusicSource) {
+  await toggleMusicSource(src.id, !src.enabled)
+  sources.value = await listMusicSources()
+}
+
+async function handleDeleteSource(src: IMusicSource) {
+  await deleteMusicSource(src.id)
+  sources.value = await listMusicSources()
+  toast('已删除音源', 'success')
 }
 
 async function handleSyncPool() {
   syncingPool.value = true
   try {
     const res = await syncMusicPool()
-    toast(`同步 ${res.synced} 个，测活 ${res.probed} 个（有效 ${res.okCount}）`, 'success')
     pool.value = await listMusicPool()
+    toast(`同步 ${res.synced} 个，有效 ${res.okCount}/${res.probed}`, 'success')
   }
   finally {
     syncingPool.value = false
   }
 }
+
+async function handleImportFromPool(item: IMusicPoolItem) {
+  await importMusicSource(item.raw_url, item.name)
+  sources.value = await listMusicSources()
+  toast(`已导入音源：${item.name}`, 'success')
+}
+
+function sourceTagLabel(s: string) {
+  if (s === 'kw')
+    return 'KW'
+  if (s === 'kg')
+    return 'KG'
+  if (s === 'wy')
+    return 'WY'
+  if (s === 'tx')
+    return 'TX'
+  if (s === 'mg')
+    return 'MG'
+  return s.toUpperCase()
+}
 </script>
 
 <template>
-  <ot-tool-layout>
-    <!-- 顶部 Tab -->
-    <view class="grid grid-cols-2 gap-1.5 rounded-12px bg-[var(--ot-fill)] p-1">
-      <view
-        v-for="t in ([
-          { key: 'playlists', label: '歌单与播放' },
-          { key: 'sources', label: '音源' },
-        ] as const)"
-        :key="t.key"
-        class="cursor-pointer rounded-8px py-1.5 text-center text-12px font-600 transition-all"
-        :class="activeTab === t.key ? 'bg-[var(--ot-card)] text-main shadow-xs' : 'text-muted'"
-        @click="activeTab = t.key"
-      >
-        {{ t.label }}
+  <view class="min-h-screen bg-slate-50 pb-28 dark:bg-slate-950">
+    <!-- 顶部紧凑 Tab -->
+    <view class="sticky top-0 z-20 border-b border-slate-100 bg-white/95 px-3 py-2 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+      <view class="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+        <view
+          class="rounded-lg py-1.5 text-center text-xs font-medium"
+          :class="activeTab === 'discover' ? 'bg-white text-emerald-600 shadow-sm dark:bg-slate-900' : 'text-slate-500'"
+          @click="switchTab('discover')"
+        >
+          发现与搜歌
+        </view>
+        <view
+          class="rounded-lg py-1.5 text-center text-xs font-medium"
+          :class="activeTab === 'playlists' ? 'bg-white text-emerald-600 shadow-sm dark:bg-slate-900' : 'text-slate-500'"
+          @click="switchTab('playlists')"
+        >
+          我的歌单 ({{ playlists.length }})
+        </view>
+        <view
+          class="rounded-lg py-1.5 text-center text-xs font-medium"
+          :class="activeTab === 'sources' ? 'bg-white text-emerald-600 shadow-sm dark:bg-slate-900' : 'text-slate-500'"
+          @click="switchTab('sources')"
+        >
+          音源 ({{ enabledSources.length }}/{{ sources.length }})
+        </view>
       </view>
     </view>
 
-    <!-- 正在播放卡片 -->
-    <ot-panel v-if="currentSong" :title="`${currentSong.name} · ${currentSong.singer}`">
-      <template #extra>
-        <view class="flex items-center gap-1.5 text-11px">
-          <text
-            v-for="q in (['128k', '320k', 'flac'] as const)"
-            :key="q"
-            class="cursor-pointer rounded px-1.5 py-0.5 uppercase"
-            :class="quality === q ? 'bg-[var(--wot-color-theme)] text-white font-600' : 'bg-[var(--ot-fill)] text-muted'"
-            @click="quality = q"
+    <!-- Tab 1: 发现与搜歌 (LX Music 核心界面) -->
+    <view v-if="activeTab === 'discover'" class="px-3 pt-2.5 space-y-2.5">
+      <!-- 平台选择 + 搜索栏 -->
+      <view class="rounded-2xl bg-white p-2.5 shadow-sm space-y-2 dark:bg-slate-900">
+        <view class="flex items-center gap-1.5">
+          <view
+            v-for="src in [{ id: 'kw', label: '酷我' }, { id: 'kg', label: '酷狗' }, { id: 'wy', label: '网易云' }]"
+            :key="src.id"
+            class="rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+            :class="searchSource === src.id ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'"
+            @click="searchSource = src.id as SearchSource"
           >
-            {{ q }}
+            {{ src.label }}
+          </view>
+          <text class="ml-auto text-[10px] text-slate-400">
+            {{ enabledSources.length ? `已启用 ${enabledSources.length} 个音源` : '未启用音源' }}
           </text>
         </view>
-      </template>
-
-      <view v-if="resolving" class="py-4 text-center text-12px text-muted">
-        正在通过沙箱音源解析播放地址…
-      </view>
-      <view v-else-if="currentAudioUrl" class="flex flex-col gap-2">
-        <!-- #ifdef H5 -->
-        <component
-          :is="AUDIO_TAG"
-          ref="audioRef"
-          :src="currentAudioUrl"
-          controls autoplay
-          class="w-full"
-          @timeupdate="onAudioTimeUpdate"
-          @ended="playNext(1)"
-        />
-        <!-- #endif -->
-        <view class="flex flex-wrap items-center justify-between gap-2">
-          <view class="flex gap-2">
-            <wd-button size="small" plain @click="playNext(-1)">
-              上一首
-            </wd-button>
-            <wd-button size="small" plain @click="playNext(1)">
-              下一首
-            </wd-button>
-          </view>
-          <view class="flex gap-2">
-            <wd-button size="small" plain @click="copyText(currentAudioUrl)">
-              复制直链
-            </wd-button>
-            <wd-button size="small" plain @click="handleSaveToDrive">
-              转存网盘
-            </wd-button>
-          </view>
-        </view>
-
-        <view v-if="audioMeta.lrcLines.length" class="max-h-140px overflow-y-auto rounded-10px bg-[var(--ot-fill)] p-2 text-center">
-          <view
-            v-for="(line, i) in audioMeta.lrcLines"
-            :key="i"
-            class="cursor-pointer py-0.5 text-12px"
-            :class="i === activeLyricIdx ? 'text-[var(--wot-color-theme)] font-600' : 'text-muted'"
-            @click="seekAudio(line.time)"
+        <view class="flex items-center gap-1.5">
+          <input
+            v-model="searchKw"
+            placeholder="搜索歌名 / 歌手 / 专辑..."
+            class="flex-1 rounded-xl bg-slate-100 px-3 py-1.5 text-xs dark:bg-slate-800"
+            confirm-type="search"
+            @confirm="handleSearch(1)"
           >
-            {{ line.text }}
+          <view
+            v-if="searchKw"
+            class="rounded-lg bg-slate-200 px-2 py-1.5 text-[11px] text-slate-600 dark:bg-slate-700 dark:text-slate-200"
+            @click="clearSearch"
+          >
+            清空
+          </view>
+          <view
+            class="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs text-white font-medium"
+            @click="handleSearch(1)"
+          >
+            {{ searching ? '搜索中' : '搜索' }}
           </view>
         </view>
       </view>
-    </ot-panel>
 
-    <!-- Tab 1: 歌单与一键导入 LX 列表 -->
-    <view v-if="activeTab === 'playlists'" class="flex flex-col gap-3">
-      <ot-panel title="一键导入 LX Music 列表数据（.json / .lxmc）">
-        <view class="flex flex-col gap-2">
-          <view class="flex flex-wrap items-center gap-2">
-            <!-- #ifdef H5 -->
-            <wd-button size="small" :loading="importingList" @click="triggerLxFilePick">
-              上传 .json / .lxmc 文件
-            </wd-button>
-            <!-- #endif -->
-            <text class="text-11px text-muted">
-              支持洛雪音乐 PC/手机端导出的全部列表或单歌单备份文件
-            </text>
+      <!-- 搜索结果 -->
+      <view v-if="searchResults.length" class="rounded-2xl bg-white p-2.5 shadow-sm dark:bg-slate-900">
+        <view class="mb-2 flex items-center justify-between">
+          <text class="text-xs font-semibold">搜索结果 ({{ searchResults.length }})</text>
+          <view class="flex items-center gap-2 text-[11px] text-slate-400">
+            <text v-if="searchPage > 1" class="text-emerald-600" @click="handleSearch(searchPage - 1)">上一页</text>
+            <text>第 {{ searchPage }} 页</text>
+            <text class="text-emerald-600" @click="handleSearch(searchPage + 1)">下一页</text>
           </view>
+        </view>
+        <view class="divide-y divide-slate-100 dark:divide-slate-800">
+          <view
+            v-for="(s, idx) in searchResults"
+            :key="`${s.source}-${s.id}`"
+            class="flex items-center justify-between gap-2 py-2"
+          >
+            <view class="min-w-0 flex flex-1 items-center gap-2" @click="playSong(s, searchResults)">
+              <text class="w-5 shrink-0 text-center text-[11px] text-slate-400 font-mono">{{ idx + 1 }}</text>
+              <view class="min-w-0 flex-1">
+                <view class="flex items-center gap-1">
+                  <text
+                    class="truncate text-xs font-medium"
+                    :class="currentSong?.id === s.id ? 'text-emerald-600' : ''"
+                  >
+                    {{ s.name }}
+                  </text>
+                  <text class="shrink-0 rounded bg-slate-100 px-1 text-[9px] text-slate-500 dark:bg-slate-800">
+                    {{ sourceTagLabel(s.source) }}
+                  </text>
+                </view>
+                <text class="block truncate text-[10px] text-slate-400">
+                  {{ s.singer }}{{ s.interval ? ` · ${s.interval}` : '' }}
+                </text>
+              </view>
+            </view>
+            <view class="flex shrink-0 items-center gap-1.5">
+              <view
+                class="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] text-emerald-600 dark:bg-emerald-950/60"
+                @click="playSong(s, searchResults)"
+              >
+                ▶
+              </view>
+              <view
+                class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                @click="handleCollectSong(s)"
+              >
+                + 收藏
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 热门排行榜（无搜索结果时默认展示） -->
+      <view v-else class="rounded-2xl bg-white p-2.5 shadow-sm dark:bg-slate-900">
+        <view class="mb-2 flex items-center justify-between">
+          <text class="text-xs font-semibold">热门榜单</text>
+          <view class="flex items-center gap-1.5">
+            <view
+              class="rounded-full px-2 py-0.5 text-[10px]"
+              :class="rankSource === 'wy' ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'"
+              @click="switchRankSource('wy')"
+            >
+              网易热歌
+            </view>
+            <view
+              class="rounded-full px-2 py-0.5 text-[10px]"
+              :class="rankSource === 'kw' ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'"
+              @click="switchRankSource('kw')"
+            >
+              酷我热歌
+            </view>
+          </view>
+        </view>
+        <view v-if="loadingRanks" class="py-6 text-center text-xs text-slate-400">
+          正在加载榜单...
+        </view>
+        <view v-else-if="!rankSongs.length" class="py-6 text-center text-xs text-slate-400">
+          暂无榜单数据，请使用上方搜索
+        </view>
+        <view v-else class="divide-y divide-slate-100 dark:divide-slate-800">
+          <view
+            v-for="(s, idx) in rankSongs"
+            :key="`${s.source}-${s.id}`"
+            class="flex items-center justify-between gap-2 py-2"
+          >
+            <view class="min-w-0 flex flex-1 items-center gap-2" @click="playSong(s, rankSongs)">
+              <text
+                class="w-5 shrink-0 text-center text-[11px] font-bold font-mono"
+                :class="idx < 3 ? 'text-rose-500' : 'text-slate-400'"
+              >
+                {{ idx + 1 }}
+              </text>
+              <view class="min-w-0 flex-1">
+                <text
+                  class="block truncate text-xs font-medium"
+                  :class="currentSong?.id === s.id ? 'text-emerald-600' : ''"
+                >
+                  {{ s.name }}
+                </text>
+                <text class="block truncate text-[10px] text-slate-400">
+                  {{ s.singer }}{{ s.interval ? ` · ${s.interval}` : '' }}
+                </text>
+              </view>
+            </view>
+            <view class="flex shrink-0 items-center gap-1.5">
+              <view
+                class="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] text-emerald-600 dark:bg-emerald-950/60"
+                @click="playSong(s, rankSongs)"
+              >
+                ▶
+              </view>
+              <view
+                class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                @click="handleCollectSong(s)"
+              >
+                +
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- Tab 2: 我的歌单 -->
+    <view v-if="activeTab === 'playlists'" class="px-3 pt-2.5 space-y-2.5">
+      <!-- 导入折叠栏 -->
+      <view class="rounded-2xl bg-white p-2.5 shadow-sm dark:bg-slate-900">
+        <view class="flex items-center justify-between">
+          <text class="text-xs font-semibold">LX Music 歌单导入 (.json / .lxmc)</text>
+          <view class="flex items-center gap-1.5">
+            <view
+              class="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] text-white"
+              @click="triggerLxFilePick"
+            >
+              {{ importingList ? '解析中...' : '上传文件' }}
+            </view>
+            <view
+              class="rounded-lg bg-slate-100 px-2 py-1 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+              @click="showImportBox = !showImportBox"
+            >
+              {{ showImportBox ? '收起' : '粘贴' }}
+            </view>
+          </view>
+        </view>
+        <view v-if="showImportBox" class="mt-2 space-y-2">
           <textarea
             v-model="lxListPaste"
-            class="ot-input min-h-64px w-full p-2 text-12px font-mono"
-            placeholder="或直接粘贴 LX Music 导出的 JSON 歌单内容…"
+            placeholder="粘贴 LX Music 导出的 JSON 歌单内容..."
+            class="h-20 w-full rounded-xl bg-slate-100 p-2 text-xs dark:bg-slate-800"
           />
           <view class="flex justify-end">
-            <wd-button size="small" plain :loading="importingList" @click="handlePasteLxList">
+            <view
+              class="rounded-lg bg-emerald-500 px-3 py-1 text-[11px] text-white"
+              @click="handlePasteLxList"
+            >
               解析粘贴内容
-            </wd-button>
+            </view>
           </view>
         </view>
-      </ot-panel>
+      </view>
 
-      <ot-panel :title="`我的歌单 (${playlists.length})`">
-        <view v-if="!playlists.length" class="py-8 text-center text-12px text-muted">
-          暂无歌单，请使用上方「一键导入」上传你的 LX Music 列表
+      <!-- 歌单切换与曲目 -->
+      <view class="rounded-2xl bg-white p-2.5 shadow-sm dark:bg-slate-900">
+        <view class="mb-2 flex items-center justify-between">
+          <text class="text-xs font-semibold">我的歌单 ({{ playlists.length }})</text>
+          <text v-if="currentPlaylist" class="text-[11px] text-rose-500" @click="handleDeletePlaylist(currentPlaylist)">
+            删除当前
+          </text>
         </view>
-        <template v-else>
-          <view class="flex flex-wrap gap-1.5">
+        <scroll-view v-if="playlists.length" scroll-x class="mb-2 whitespace-nowrap">
+          <view class="inline-flex gap-1.5">
             <view
               v-for="pl in playlists"
               :key="pl.id"
-              class="flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-11px"
-              :class="currentPlaylist?.id === pl.id ? 'bg-[var(--wot-color-theme)] text-white font-600' : 'bg-[var(--ot-fill)] text-sub'"
+              class="rounded-full px-2.5 py-1 text-[11px]"
+              :class="currentPlaylist?.id === pl.id ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'"
               @click="activePlaylistId = pl.id"
             >
-              <text>{{ pl.name }} ({{ pl.song_count }})</text>
-              <view
-                class="i-carbon-close text-12px opacity-75"
-                @click.stop="deleteMusicPlaylist(pl.id).then(loadAll)"
-              />
+              {{ pl.name }} ({{ pl.song_count }})
             </view>
           </view>
-
-          <input
-            v-model="keyword"
-            class="ot-input mt-2.5 h-32px text-12px"
-            placeholder="在当前歌单中筛选歌名/歌手…"
+        </scroll-view>
+        <input
+          v-if="currentPlaylist"
+          v-model="keyword"
+          placeholder="筛选歌单内歌曲或歌手..."
+          class="mb-2 w-full rounded-xl bg-slate-100 px-2.5 py-1.5 text-xs dark:bg-slate-800"
+        >
+        <view v-if="!currentSongs.length" class="py-6 text-center text-xs text-slate-400">
+          暂无歌曲，可在「发现与搜歌」收藏或上方导入歌单
+        </view>
+        <view v-else class="divide-y divide-slate-100 dark:divide-slate-800">
+          <view
+            v-for="(s, idx) in currentSongs"
+            :key="`${s.id}-${idx}`"
+            class="flex items-center justify-between gap-2 py-2"
+            @click="playSong(s, currentSongs)"
           >
-
-          <view class="mt-2 max-h-420px flex flex-col overflow-y-auto divide-y divide-[var(--ot-border)]">
-            <view
-              v-for="s in currentSongs"
-              :key="`${s.source}-${s.id}`"
-              class="flex cursor-pointer items-center justify-between gap-2 py-2 hover:bg-[var(--ot-fill)]"
-              @click="playSong(s)"
-            >
+            <view class="min-w-0 flex flex-1 items-center gap-2">
+              <text class="w-5 shrink-0 text-center text-[11px] text-slate-400 font-mono">{{ idx + 1 }}</text>
               <view class="min-w-0 flex-1">
-                <view class="truncate text-13px text-main font-500">
+                <text
+                  class="block truncate text-xs font-medium"
+                  :class="currentSong?.id === s.id ? 'text-emerald-600' : ''"
+                >
                   {{ s.name }}
-                </view>
-                <view class="truncate text-11px text-muted">
-                  {{ s.singer }} · <text class="uppercase">{{ s.source }}</text>
-                </view>
+                </text>
+                <text class="block truncate text-[10px] text-slate-400">
+                  {{ s.singer }}{{ s.interval ? ` · ${s.interval}` : '' }}
+                </text>
               </view>
-              <view class="i-carbon-play-filled-alt shrink-0 text-18px text-[var(--wot-color-theme)]" />
             </view>
+            <text class="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-slate-800">
+              {{ sourceTagLabel(s.source) }}
+            </text>
           </view>
-        </template>
-      </ot-panel>
+        </view>
+      </view>
     </view>
 
-    <!-- Tab 2: 音源管理与 GitHub 自动收集池 -->
-    <view v-else class="flex flex-col gap-3">
-      <ot-panel title="导入自定义音源（LX Music .js）">
-        <view class="flex flex-col gap-2">
-          <textarea
-            v-model="sourceInput"
-            class="ot-input min-h-80px w-full p-2 text-12px font-mono"
-            placeholder="粘贴 LX Music 自定义音源 JS 脚本链接（https://...js）或完整脚本源码"
-          />
-          <view class="flex justify-end">
-            <wd-button size="small" :loading="importingSource" @click="handleImportSource">
-              导入音源
-            </wd-button>
+    <!-- Tab 3: 音源管理 & GitHub 精选池 -->
+    <view v-if="activeTab === 'sources'" class="px-3 pt-2.5 space-y-2.5">
+      <view class="rounded-2xl bg-white p-2.5 shadow-sm space-y-2 dark:bg-slate-900">
+        <text class="block text-xs font-semibold">导入自定义音源 (.js 脚本或直链 URL)</text>
+        <textarea
+          v-model="sourceInput"
+          placeholder="粘贴 LX Music 自定义音源脚本内容，或输入 https://... .js 直链"
+          class="h-20 w-full rounded-xl bg-slate-100 p-2 text-xs dark:bg-slate-800"
+        />
+        <view class="flex justify-end">
+          <view
+            class="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] text-white"
+            @click="handleImportSource"
+          >
+            {{ importingSource ? '导入中...' : '导入音源' }}
           </view>
         </view>
-      </ot-panel>
+      </view>
 
-      <ot-panel :title="`我的音源 (${sources.length})`">
-        <view v-if="!sources.length" class="py-4 text-center text-12px text-muted">
-          尚未导入任何音源
+      <view class="rounded-2xl bg-white p-2.5 shadow-sm space-y-2 dark:bg-slate-900">
+        <text class="block text-xs font-semibold">我的音源 ({{ sources.length }})</text>
+        <view v-if="!sources.length" class="py-3 text-center text-xs text-slate-400">
+          尚未导入音源，可从下方 GitHub 音源池一键导入
         </view>
-        <view v-else class="flex flex-col divide-y divide-[var(--ot-border)]">
-          <view v-for="s in sources" :key="s.id" class="flex items-center justify-between gap-2 py-2">
-            <view class="min-w-0 flex-1">
-              <view class="truncate text-13px text-main font-500">
-                {{ s.name }} <text class="text-11px text-muted">v{{ s.version }}</text>
-              </view>
-              <view class="truncate text-11px text-muted">
-                {{ s.author || '未知作者' }}
-              </view>
+        <view v-for="s in sources" :key="s.id" class="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+          <view class="min-w-0 flex-1">
+            <text class="block truncate text-xs font-medium">{{ s.name }} v{{ s.version }}</text>
+            <text class="block truncate text-[10px] text-slate-400">{{ s.author || '未知作者' }}</text>
+          </view>
+          <view class="flex shrink-0 items-center gap-1.5">
+            <view
+              class="rounded-lg px-2 py-0.5 text-[10px]"
+              :class="s.enabled ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'"
+              @click="handleToggleSource(s)"
+            >
+              {{ s.enabled ? '已启用' : '启用' }}
             </view>
-            <view class="flex shrink-0 items-center gap-2">
-              <wd-switch
-                :model-value="!!s.enabled"
-                size="20px"
-                @change="(v: { value: boolean }) => { s.enabled = v.value ? 1 : 0; toggleMusicSource(s.id, v.value) }"
-              />
-              <view class="i-carbon-trash-can cursor-pointer text-16px text-red-500" @click="deleteMusicSource(s.id).then(loadAll)" />
+            <view class="rounded-lg bg-rose-50 px-2 py-0.5 text-[10px] text-rose-500 dark:bg-rose-950/50" @click="handleDeleteSource(s)">
+              删除
             </view>
           </view>
         </view>
-      </ot-panel>
+      </view>
 
-      <ot-panel title="GitHub 优质音源池（自动收集与定时测活）">
-        <template #extra>
-          <wd-button size="small" plain :loading="syncingPool" @click="handleSyncPool">
-            同步并测活
-          </wd-button>
-        </template>
-        <view v-if="!pool.length" class="py-6 text-center text-12px text-muted">
-          点击右上角「同步并测活」从 GitHub 自动抓取可用音源
+      <view class="rounded-2xl bg-white p-2.5 shadow-sm space-y-2 dark:bg-slate-900">
+        <view class="flex items-center justify-between">
+          <text class="text-xs font-semibold">GitHub 优质音源池 ({{ pool.length }})</text>
+          <view class="rounded-lg bg-slate-900 px-2.5 py-1 text-[10px] text-white dark:bg-slate-700" @click="handleSyncPool">
+            {{ syncingPool ? '同步检测中...' : '同步并测活' }}
+          </view>
         </view>
-        <view v-else class="flex flex-col divide-y divide-[var(--ot-border)]">
-          <view v-for="p in pool" :key="p.id" class="flex items-center justify-between gap-2 py-2">
-            <view class="min-w-0 flex-1">
-              <view class="flex items-center gap-1.5">
-                <text class="truncate text-13px text-main font-500">{{ p.name }}</text>
-                <wd-tag :type="p.status === 'ok' ? 'success' : p.status === 'fail' ? 'danger' : 'warning'" plain>
-                  {{ p.status === 'ok' ? `${p.latency_ms}ms` : p.status === 'fail' ? '失效' : '待测' }}
-                </wd-tag>
-              </view>
-              <view class="truncate text-11px text-muted">
-                {{ p.author || '-' }} · v{{ p.version }}
-              </view>
+        <view v-for="item in pool" :key="item.id" class="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+          <view class="min-w-0 flex-1">
+            <view class="flex items-center gap-1">
+              <text class="h-1.5 w-1.5 shrink-0 rounded-full" :class="item.status === 'ok' ? 'bg-emerald-500' : item.status === 'fail' ? 'bg-rose-500' : 'bg-amber-400'" />
+              <text class="truncate text-xs font-medium">{{ item.name }}</text>
+              <text v-if="item.latency_ms" class="text-[10px] text-slate-400">{{ item.latency_ms }}ms</text>
             </view>
-            <wd-button size="small" plain @click="handleImportFromPool(p)">
+            <text class="block truncate text-[10px] text-slate-400">{{ item.description || item.raw_url }}</text>
+          </view>
+          <view class="flex shrink-0 items-center gap-1">
+            <view class="rounded-lg bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300" @click="copyText(item.raw_url)">
+              复制
+            </view>
+            <view class="rounded-lg bg-emerald-600 px-2 py-0.5 text-[10px] text-white" @click="handleImportFromPool(item)">
               导入
-            </wd-button>
+            </view>
           </view>
         </view>
-      </ot-panel>
+      </view>
     </view>
-  </ot-tool-layout>
+
+    <!-- 底部 LX 风格迷你播放条 & 可展开歌词/队列面板 -->
+    <view
+      v-if="currentSong"
+      class="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-slate-800 dark:bg-slate-900/95"
+    >
+      <!-- 展开的歌词 / 队列 / 音质面板 -->
+      <view v-if="playerExpanded" class="mb-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+        <view class="mb-2 flex items-center justify-between">
+          <view class="flex items-center gap-2">
+            <view
+              class="rounded-full px-2.5 py-0.5 text-[11px]"
+              :class="drawerTab === 'lyric' ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'"
+              @click="drawerTab = 'lyric'"
+            >
+              歌词
+            </view>
+            <view
+              class="rounded-full px-2.5 py-0.5 text-[11px]"
+              :class="drawerTab === 'queue' ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'"
+              @click="drawerTab = 'queue'"
+            >
+              播放队列 ({{ playQueue.length }})
+            </view>
+          </view>
+          <view class="flex items-center gap-1">
+            <view
+              v-for="q in (['128k', '320k', 'flac'] as const)"
+              :key="q"
+              class="rounded px-1.5 py-0.5 text-[10px]"
+              :class="quality === q ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'"
+              @click="quality = q; playSong(currentSong!)"
+            >
+              {{ q }}
+            </view>
+            <view
+              v-if="currentAudioUrl"
+              class="rounded bg-amber-50 px-2 py-0.5 text-[10px] text-amber-600 dark:bg-amber-950/60"
+              @click="handleSaveToDrive"
+            >
+              存网盘
+            </view>
+          </view>
+        </view>
+
+        <!-- 歌词滚动区 -->
+        <scroll-view v-if="drawerTab === 'lyric'" scroll-y class="h-44 rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60">
+          <view v-if="!displayLrcLines.length" class="py-12 text-xs text-slate-400">
+            暂无同步歌词
+          </view>
+          <view v-else class="space-y-1.5">
+            <view
+              v-for="(line, idx) in displayLrcLines"
+              :key="idx"
+              class="text-xs transition-colors"
+              :class="idx === activeLyricIdx ? 'text-emerald-500 font-semibold' : 'text-slate-500'"
+              @click="seekAudio(line.time)"
+            >
+              {{ line.text }}
+            </view>
+          </view>
+        </scroll-view>
+
+        <!-- 播放队列 -->
+        <scroll-view v-else scroll-y class="h-44 rounded-xl bg-slate-50 p-2 dark:bg-slate-950/60">
+          <view
+            v-for="(qSong, qIdx) in playQueue"
+            :key="`${qSong.source}-${qSong.id}-${qIdx}`"
+            class="flex items-center justify-between py-1.5 text-xs"
+            @click="playSong(qSong)"
+          >
+            <text
+              class="truncate"
+              :class="currentSong?.id === qSong.id ? 'text-emerald-600 font-semibold' : ''"
+            >
+              {{ qIdx + 1 }}. {{ qSong.name }} - {{ qSong.singer }}
+            </text>
+            <text class="shrink-0 text-[10px] text-slate-400">{{ sourceTagLabel(qSong.source) }}</text>
+          </view>
+        </scroll-view>
+      </view>
+
+      <!-- 迷你播放栏 -->
+      <view class="flex items-center justify-between gap-2">
+        <view class="min-w-0 flex flex-1 items-center gap-2" @click="playerExpanded = !playerExpanded">
+          <image
+            v-if="currentCover"
+            :src="currentCover"
+            mode="aspectFill"
+            class="h-9 w-9 shrink-0 rounded-lg bg-slate-200"
+          />
+          <view v-else class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-sm text-emerald-600 dark:bg-emerald-950">
+            ♪
+          </view>
+          <view class="min-w-0 flex-1">
+            <text class="block truncate text-xs font-semibold">{{ currentSong.name }}</text>
+            <text class="block truncate text-[10px] text-slate-400">
+              {{ resolving ? '正在解析直链...' : currentSong.singer }}
+            </text>
+          </view>
+        </view>
+        <view class="flex shrink-0 items-center gap-1.5">
+          <view class="rounded-full bg-slate-100 px-2 py-1 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300" @click="togglePlayMode">
+            {{ playMode === 'loop' ? '单曲' : playMode === 'random' ? '随机' : '顺序' }}
+          </view>
+          <view class="rounded-full bg-slate-100 px-2 py-1 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300" @click="playNext(1)">
+            下一首
+          </view>
+          <view class="rounded-full bg-emerald-50 px-2 py-1 text-[10px] text-emerald-600 dark:bg-emerald-950/60" @click="playerExpanded = !playerExpanded">
+            {{ playerExpanded ? '收起' : '词/列' }}
+          </view>
+        </view>
+      </view>
+
+      <!-- #ifdef H5 -->
+      <component
+        :is="AUDIO_TAG"
+        v-if="currentAudioUrl"
+        ref="audioRef"
+        :src="currentAudioUrl"
+        controls
+        autoplay
+        class="mt-1.5 h-8 w-full"
+        @ended="onAudioEnded"
+        @timeupdate="onAudioTimeUpdate"
+      />
+      <!-- #endif -->
+    </view>
+  </view>
 </template>

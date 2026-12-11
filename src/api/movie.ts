@@ -51,7 +51,16 @@ export function listMovieSources() {
 }
 
 export function importMovieSources(content: string, mode: 'auto' | 'cms' = 'auto', name = '') {
-  return http.post<{ imported: number, totalParsed: number }>('/movie/sources/import', { content, mode, name })
+  return http.post<{
+    imported: number
+    totalParsed: number
+    lives?: Array<{ name: string, url: string }>
+    parses?: Array<{ name: string, type: number, url: string }>
+  }>('/movie/sources/import', { content, mode, name })
+}
+
+export function fetchLiveChannels(url: string) {
+  return http.get<Array<{ group: string, name: string, url: string }>>('/movie/live', { url })
 }
 
 export function toggleMovieSource(id: number, enabled: boolean) {

@@ -85,3 +85,25 @@ export function deleteMusicPlaylist(id: number) {
 export function saveMusicToDrive(url: string, name: string) {
   return http.post<{ ok: boolean, folderName: string, fileName: string, provider: string }>('/music/save-to-drive', { url, name })
 }
+
+export function searchMusic(kw: string, source: 'kw' | 'kg' | 'wy' = 'kw', page = 1) {
+  return http.get<{ source: 'kw' | 'kg' | 'wy', list: ILxSong[] }>(
+    `/music/search?kw=${encodeURIComponent(kw)}&source=${source}&page=${page}`,
+  )
+}
+
+export function getMusicRanks(source: 'kw' | 'wy' = 'wy') {
+  return http.get<{ source: 'kw' | 'wy', list: ILxSong[], cached?: boolean }>(
+    `/music/ranks?source=${source}`,
+  )
+}
+
+export function getMusicLyric(source: string, id: string) {
+  return http.get<{ lyric: string }>(
+    `/music/lyric?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`,
+  )
+}
+
+export function addSongToPlaylist(payload: { playlistId?: number, name?: string, song: ILxSong }) {
+  return http.post<{ ok: boolean, playlistId: number, name: string, songCount: number }>('/music/playlists/add-song', payload)
+}

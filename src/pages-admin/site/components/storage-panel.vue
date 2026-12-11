@@ -232,7 +232,8 @@ async function bindTgWebhook() {
   registeringWebhook.value = true
   try {
     const res = await registerAdminTgWebhook()
-    toast(`Webhook 注册成功：${res.webhookUrl}`, 'success')
+    const extra = res.lastErrorMessage ? `（TG 投递异常：${res.lastErrorMessage}）` : `（命令菜单已同步，待处理消息 ${res.pendingUpdateCount ?? 0}）`
+    toast(`Webhook 注册成功：${res.webhookUrl}${extra}`, res.lastErrorMessage ? 'none' : 'success')
   }
   finally {
     registeringWebhook.value = false

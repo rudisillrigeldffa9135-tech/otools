@@ -166,7 +166,7 @@ export function triggerAdminColdMigrate() {
 }
 
 export function registerAdminTgWebhook() {
-  return http.post<{ ok: boolean, webhookUrl: string }>('/admin/storage/tg-webhook')
+  return http.post<{ ok: boolean, webhookUrl: string, pendingUpdateCount?: number, lastErrorMessage?: string }>('/admin/storage/tg-webhook')
 }
 
 export function probeAdminStorage(data: {

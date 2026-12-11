@@ -15,6 +15,7 @@ const INBOX_FOLDER_NAME = 'TG收集箱'
 
 interface TgUpdate {
   message?: TgMessage
+  edited_message?: TgMessage
   channel_post?: TgMessage
 }
 
@@ -31,7 +32,7 @@ interface TgMessage {
 }
 
 async function replyTg(botToken: string, chatId: number, text: string, replyTo?: number) {
-  await fetch(`${TG_API_BASE}/bot${botToken}/sendMessage`, {
+  const res = await fetch(`${TG_API_BASE}/bot${botToken}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -40,7 +41,9 @@ async function replyTg(botToken: string, chatId: number, text: string, replyTo?:
       reply_to_message_id: replyTo,
       disable_web_page_preview: true,
     }),
-  }).catch(() => {})
+  }).catch(() => null)
+  if (res && !res.ok)
+    console.error('TG reply failed:', res.status, await res.text().catch(() => ''))
 }
 
 function isAuthorizedSender(msg: TgMessage, allowedRaw: string, configuredChatId: string): boolean {
@@ -82,7 +85,7 @@ export async function handleTgWebhook(req: Request, env: Env) {
     throw new ApiError(403, 'Invalid webhook secret')
 
   const update = await req.json().catch(() => null) as TgUpdate | null
-  const msg = update?.message || update?.channel_post
+  const msg = update?.message || update?.edited_message || update?.channel_post
   if (!msg)
     return { ok: true }
 
@@ -227,11 +230,37 @@ export async function registerTgWebhook(req: Request, env: Env) {
     body: JSON.stringify({
       url: webhookUrl,
       secret_token: cfg.tgWebhookSecret,
-      allowed_updates: ['message', 'channel_post'],
+      allowed_updates: ['message', 'edited_message', 'channel_post'],
     }),
   })
   const json = await res.json().catch(() => null) as { ok?: boolean, description?: string } | null
   if (!res.ok || !json?.ok)
     throw new ApiError(502, `注册 Webhook 失败：${json?.description || `HTTP ${res.status}`}`)
-  return { ok: true, webhookUrl }
+
+  // 自动注册机器人斜杠命令菜单
+  await fetch(`${TG_API_BASE}/bot${cfg.tgBotToken}/setMyCommands`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      commands: [
+        { command: 'help', description: '查看机器人指令帮助' },
+        { command: 'note', description: '保存为加密便签：/note 内容' },
+        { command: 'todo', description: '添加待办事项：/todo 内容' },
+        { command: 'short', description: '生成短链接：/short https://...' },
+      ],
+    }),
+  }).catch(() => {})
+
+  // 查询 Telegram 当前 Webhook 投递状态，便于排查是否被拦截
+  const infoRes = await fetch(`${TG_API_BASE}/bot${cfg.tgBotToken}/getWebhookInfo`).catch(() => null)
+  const infoJson = infoRes?.ok
+    ? await infoRes.json().catch(() => null) as { result?: { pending_update_count?: number, last_error_message?: string } } | null
+    : null
+
+  return {
+    ok: true,
+    webhookUrl,
+    pendingUpdateCount: infoJson?.result?.pending_update_count ?? 0,
+    lastErrorMessage: infoJson?.result?.last_error_message || '',
+  }
 }

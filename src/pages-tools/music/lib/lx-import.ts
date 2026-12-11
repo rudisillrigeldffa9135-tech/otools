@@ -1,4 +1,5 @@
 import type { ILxSong } from '@/api/music'
+import { decompressSync, inflateSync } from 'fflate'
 
 export interface ParsedLxPlaylist {
   name: string
@@ -75,18 +76,28 @@ export function parseLxPlaylistJson(rawObj: any): ParsedLxPlaylist[] {
   return lists
 }
 
-/** 解析上传的 .json 或 .lxmc（zlib/gzip 压缩）文件 */
+/** 解析上传的 .json 或 .lxmc（zlib/gzip/deflate 压缩）文件 */
 export async function parseLxPlaylistBytes(bytes: Uint8Array): Promise<ParsedLxPlaylist[]> {
   let text = ''
-  // 检测是否为 zlib (0x78) 或 gzip (0x1f 0x8b) 压缩的 .lxmc 文件
-  if (bytes.length >= 2 && (bytes[0] === 0x78 || (bytes[0] === 0x1F && bytes[1] === 0x8B))) {
-    const { decompressSync } = await import('fflate')
-    const out = decompressSync(bytes)
-    text = new TextDecoder('utf-8').decode(out)
+  const looksText = bytes.length > 0 && (bytes[0] === 0x7B || bytes[0] === 0x5B || bytes[0] === 0x20 || bytes[0] === 0xEF)
+  if (!looksText && bytes.length >= 2) {
+    try {
+      const out = decompressSync(bytes)
+      text = new TextDecoder('utf-8').decode(out)
+    }
+    catch {
+      try {
+        const out = inflateSync(bytes)
+        text = new TextDecoder('utf-8').decode(out)
+      }
+      catch {
+        text = new TextDecoder('utf-8').decode(bytes)
+      }
+    }
   }
   else {
     text = new TextDecoder('utf-8').decode(bytes)
   }
-  const parsed = JSON.parse(text)
+  const parsed = JSON.parse(text.replace(/^\uFEFF/, '').trim())
   return parseLxPlaylistJson(parsed)
 }

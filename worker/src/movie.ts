@@ -12,47 +12,271 @@ export interface ParsedTvboxSite {
   name: string
   apiUrl: string
   siteKey: string
+  siteType: number
 }
 
-/** 解析 TVBox 单仓 JSON 或多仓文本中的标准苹果 CMS v10 站点 */
-export function extractTvboxSites(rawText: string): ParsedTvboxSite[] {
-  const cleaned = rawText
-    .replace(/^\s*\/\/.*$/gm, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .trim()
+export interface ParsedTvboxParse {
+  name: string
+  type: number
+  url: string
+}
+
+export interface ParsedTvboxLive {
+  name: string
+  url: string
+}
+
+export interface ParsedTvboxBundle {
+  sites: ParsedTvboxSite[]
+  parses: ParsedTvboxParse[]
+  lives: ParsedTvboxLive[]
+  urls: Array<{ name: string, url: string }>
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.replace(/[^0-9a-f]/gi, '')
+  const out = new Uint8Array(Math.floor(clean.length / 2))
+  for (let i = 0; i < out.length; i++)
+    out[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16)
+  return out
+}
+
+function pad16(bytes: Uint8Array): Uint8Array {
+  const out = new Uint8Array(16)
+  out.set(bytes.subarray(0, 16))
+  return out
+}
+
+/** 解码 TVBox 常见加密/混淆配置（图床 Base64 隐写 **xxx、纯 Base64、2423 AES-128-CBC、JSON 注释） */
+export async function decodeTvboxRaw(rawInput: string): Promise<string> {
+  let text = rawInput.replace(/^\uFEFF/, '').trim()
+
+  // 1. TVBox 经典 AES-128-CBC 十六进制密文：2423<hexKey>2324<hexCipher> 或带末尾 IV
+  if (/^2423[0-9a-f]+2324/i.test(text)) {
+    try {
+      const idx = text.toLowerCase().indexOf('2324', 4)
+      const keyHex = text.slice(4, idx)
+      let cipherHex = text.slice(idx + 4)
+      let ivBytes = pad16(new TextEncoder().encode('2423'))
+      // 部分格式末尾 32 hex 字符为 IV 或 2324 结尾
+      if (cipherHex.toLowerCase().endsWith('2324'))
+        cipherHex = cipherHex.slice(0, -4)
+      const keyStr = new TextDecoder().decode(hexToBytes(keyHex))
+      const keyBytes = pad16(new TextEncoder().encode(keyStr))
+      if (keyStr.length >= 16)
+        ivBytes = pad16(new TextEncoder().encode(keyStr.slice(0, 16)))
+      const cryptoKey = await crypto.subtle.importKey('raw', keyBytes as unknown as BufferSource, { name: 'AES-CBC' }, false, ['decrypt'])
+      const plain = await crypto.subtle.decrypt({ name: 'AES-CBC', iv: ivBytes as unknown as BufferSource }, cryptoKey, hexToBytes(cipherHex) as unknown as BufferSource)
+      text = new TextDecoder().decode(plain).trim()
+    }
+    catch {}
+  }
+
+  // 2. 图床 Base64 隐写（含 ** 分隔符）
+  const starIdx = text.indexOf('**')
+  if (starIdx > 0 && starIdx < 200 && !text.trimStart().startsWith('{')) {
+    try {
+      const b64 = text.slice(starIdx + 2).trim()
+      text = new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))).trim()
+    }
+    catch {}
+  }
+
+  // 3. 纯 Base64 编码 JSON
+  if (!text.startsWith('{') && !text.startsWith('[') && /^[a-z0-9+/=\r\n]+$/i.test(text.slice(0, 120))) {
+    try {
+      const decoded = new TextDecoder().decode(Uint8Array.from(atob(text.replace(/\s+/g, '')), c => c.charCodeAt(0))).trim()
+      if (decoded.startsWith('{') || decoded.startsWith('['))
+        text = decoded
+    }
+    catch {}
+  }
+
+  // 4. 安全移除 JSON 字符串外部的 // 与 /* */ 注释（不破坏字符串内的 https://）
+  let out = ''
+  let inStr = false
+  let esc = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    const next = text[i + 1]
+    if (inStr) {
+      out += ch
+      if (esc)
+        esc = false
+      else if (ch === '\\')
+        esc = true
+      else if (ch === '"')
+        inStr = false
+      continue
+    }
+    if (ch === '"') {
+      inStr = true
+      out += ch
+      continue
+    }
+    if (ch === '/' && next === '/') {
+      while (i < text.length && text[i] !== '\n')
+        i++
+      out += '\n'
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i += 2
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/'))
+        i++
+      i++
+      continue
+    }
+    out += ch
+  }
+
+  // 清理尾随逗号
+  return out.replace(/,\s*([}\]])/g, '$1').trim()
+}
+
+/** 完整解析 TVBox 单仓 / 多仓 JSON（含 sites、parses、lives、urls） */
+export async function extractTvboxBundle(rawText: string): Promise<ParsedTvboxBundle> {
+  const cleaned = await decodeTvboxRaw(rawText)
   let parsed: any
   try {
     parsed = JSON.parse(cleaned)
   }
   catch {
-    return []
+    return { sites: [], parses: [], lives: [], urls: [] }
   }
 
-  const out: ParsedTvboxSite[] = []
-  const seen = new Set<string>()
-  const sites = Array.isArray(parsed?.sites) ? parsed.sites : (Array.isArray(parsed) ? parsed : [])
+  const sites: ParsedTvboxSite[] = []
+  const seenSites = new Set<string>()
+  const rawSites = Array.isArray(parsed?.sites) ? parsed.sites : (Array.isArray(parsed) ? parsed : [])
 
-  for (const s of sites) {
+  for (const s of rawSites) {
     if (!s || typeof s !== 'object')
       continue
     const api = String(s.api || '').trim()
     if (!/^https?:\/\/.+/.test(api))
       continue
-    // 重点收录标准苹果 CMS JSON/XML 接口（type 0/1/'cms' 或包含 provide/vod）
     const t = s.type
-    const isCms = t === 0 || t === 1 || t === 'cms' || /\/provide\/vod/i.test(api)
-    if (!isCms)
+    const numType = t === 'cms' ? 1 : Number(t)
+    const isSupported = numType === 0 || numType === 1 || numType === 4 || /\/provide\/vod/i.test(api)
+    if (!isSupported || seenSites.has(api))
       continue
-    if (seen.has(api))
-      continue
-    seen.add(api)
-    out.push({
+    seenSites.add(api)
+    sites.push({
       name: String(s.name || s.key || '未命名影视源').slice(0, 60),
       apiUrl: api,
       siteKey: String(s.key || '').slice(0, 60),
+      siteType: Number.isFinite(numType) ? numType : 1,
     })
   }
-  return out
+
+  const parses: ParsedTvboxParse[] = []
+  if (Array.isArray(parsed?.parses)) {
+    for (const p of parsed.parses) {
+      if (p && typeof p === 'object' && /^https?:\/\/.+/.test(String(p.url || ''))) {
+        parses.push({
+          name: String(p.name || '解析').slice(0, 40),
+          type: Number(p.type || 0),
+          url: String(p.url).trim(),
+        })
+      }
+    }
+  }
+
+  const lives: ParsedTvboxLive[] = []
+  if (Array.isArray(parsed?.lives)) {
+    for (const l of parsed.lives) {
+      if (l && typeof l === 'object' && /^https?:\/\/.+/.test(String(l.url || ''))) {
+        lives.push({
+          name: String(l.name || '电视直播').slice(0, 40),
+          url: String(l.url).trim(),
+        })
+      }
+    }
+  }
+
+  const urls: Array<{ name: string, url: string }> = []
+  if (Array.isArray(parsed?.urls)) {
+    for (const u of parsed.urls) {
+      if (u && typeof u === 'object' && /^https?:\/\/.+/.test(String(u.url || '')))
+        urls.push({ name: String(u.name || '子仓').slice(0, 40), url: String(u.url).trim() })
+    }
+  }
+
+  return { sites, parses, lives, urls }
+}
+
+/** 兼容同步调用：提取明文 TVBox 站点 */
+export function extractTvboxSites(rawText: string): ParsedTvboxSite[] {
+  const cleaned = rawText
+    .replace(/^\s*\/\/.*$/gm, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/,\s*([}\]])/g, '$1')
+    .trim()
+  try {
+    const parsed = JSON.parse(cleaned)
+    const out: ParsedTvboxSite[] = []
+    const seen = new Set<string>()
+    const sites = Array.isArray(parsed?.sites) ? parsed.sites : (Array.isArray(parsed) ? parsed : [])
+    for (const s of sites) {
+      const api = String(s?.api || '').trim()
+      if (!/^https?:\/\/.+/.test(api) || seen.has(api))
+        continue
+      const t = s.type
+      const numType = t === 'cms' ? 1 : Number(t)
+      if (numType === 0 || numType === 1 || numType === 4 || /\/provide\/vod/i.test(api)) {
+        seen.add(api)
+        out.push({ name: String(s.name || s.key || '未命名').slice(0, 60), apiUrl: api, siteKey: String(s.key || '').slice(0, 60), siteType: Number.isFinite(numType) ? numType : 1 })
+      }
+    }
+    return out
+  }
+  catch {
+    return []
+  }
+}
+
+/** 将早期 type:0 苹果 CMS 返回的 XML (<rss>) 转为标准 JSON */
+export function parseCmsXmlToJson(xml: string) {
+  const stripCdata = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim()
+  const getTag = (block: string, tag: string) => {
+    const m = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, 'i'))
+    return m ? stripCdata(m[1]) : ''
+  }
+
+  const listAttrs = xml.match(/<list([^>]*)>/i)?.[1] || ''
+  const page = Number(listAttrs.match(/page=["']?(\d+)/i)?.[1] || 1)
+  const pagecount = Number(listAttrs.match(/pagecount=["']?(\d+)/i)?.[1] || 1)
+
+  const classes: Array<{ type_id: string, type_name: string }> = []
+  const classBlock = xml.match(/<class>([\s\S]*?)<\/class>/i)?.[1] || ''
+  for (const m of classBlock.matchAll(/<ty\s+id=["']([^"']+)["'][^>]*>([\s\S]*?)<\/ty>/gi))
+    classes.push({ type_id: m[1], type_name: stripCdata(m[2]) })
+
+  const list: Array<Record<string, unknown>> = []
+  for (const m of xml.matchAll(/<video>([\s\S]*?)<\/video>/gi)) {
+    const b = m[1]
+    const playFroms: string[] = []
+    const playUrls: string[] = []
+    for (const dd of b.matchAll(/<dd\s+flag=["']([^"']+)["'][^>]*>([\s\S]*?)<\/dd>/gi)) {
+      playFroms.push(dd[1])
+      playUrls.push(stripCdata(dd[2]))
+    }
+    list.push({
+      vod_id: getTag(b, 'id'),
+      vod_name: getTag(b, 'name'),
+      vod_pic: getTag(b, 'pic'),
+      vod_remarks: getTag(b, 'note'),
+      type_name: getTag(b, 'type'),
+      vod_year: getTag(b, 'year'),
+      vod_area: getTag(b, 'area'),
+      vod_actor: getTag(b, 'actor'),
+      vod_content: getTag(b, 'des'),
+      vod_play_from: playFroms.join('$$$'),
+      vod_play_url: playUrls.join('$$$'),
+    })
+  }
+
+  return { code: 1, page, pagecount, class: classes, list }
 }
 
 export async function listMovieSources(req: Request, env: Env) {
@@ -70,6 +294,8 @@ export async function importMovieSources(req: Request, env: Env) {
   const raw = str(body.content, '源地址或配置内容', { required: true, max: 500_000 }).trim()
 
   let candidates: ParsedTvboxSite[] = []
+  let lives: ParsedTvboxLive[] = []
+  let parses: ParsedTvboxParse[] = []
 
   if (mode === 'cms' || (/^https?:\/\//i.test(raw) && /\/provide\/vod/i.test(raw))) {
     assertSafeHttpUrl(raw, '影视源接口')
@@ -77,54 +303,54 @@ export async function importMovieSources(req: Request, env: Env) {
       name: str(body.name, '名称', { max: 60 }) || new URL(raw).hostname,
       apiUrl: raw,
       siteKey: '',
+      siteType: 1,
     }]
   }
   else if (/^https?:\/\//i.test(raw)) {
     const url = assertSafeHttpUrl(raw, 'TVBox 订阅地址')
     const res = await fetch(url.toString(), {
       headers: { 'User-Agent': 'okhttp/4.12.0' },
+      signal: AbortSignal.timeout(10000),
     })
     if (!res.ok)
       throw new ApiError(502, `拉取 TVBox 订阅失败（HTTP ${res.status}）`)
     const text = await res.text()
-    const json = (() => {
-      try {
-        return JSON.parse(text.replace(/^\s*\/\/.*$/gm, ''))
-      }
-      catch {
-        return null
-      }
-    })()
+    const bundle = await extractTvboxBundle(text)
+    lives = bundle.lives
+    parses = bundle.parses
 
-    // 若为多仓订阅（urls 数组），拉取前 3 个子仓
-    if (Array.isArray(json?.urls)) {
-      for (const item of json.urls.slice(0, 3)) {
-        const subUrl = String(item?.url || '').trim()
-        if (!/^https?:\/\//i.test(subUrl))
-          continue
+    if (bundle.urls.length) {
+      for (const item of bundle.urls.slice(0, 5)) {
         try {
-          assertSafeHttpUrl(subUrl)
-          const subRes = await fetch(subUrl, { headers: { 'User-Agent': 'okhttp/4.12.0' } })
-          if (subRes.ok)
-            candidates.push(...extractTvboxSites(await subRes.text()))
+          assertSafeHttpUrl(item.url)
+          const subRes = await fetch(item.url, { headers: { 'User-Agent': 'okhttp/4.12.0' }, signal: AbortSignal.timeout(6000) })
+          if (subRes.ok) {
+            const subBundle = await extractTvboxBundle(await subRes.text())
+            candidates.push(...subBundle.sites)
+            lives.push(...subBundle.lives)
+            parses.push(...subBundle.parses)
+          }
         }
         catch {}
       }
     }
     else {
-      candidates = extractTvboxSites(text)
+      candidates = bundle.sites
     }
   }
   else {
-    candidates = extractTvboxSites(raw)
+    const bundle = await extractTvboxBundle(raw)
+    candidates = bundle.sites
+    lives = bundle.lives
+    parses = bundle.parses
   }
 
-  if (!candidates.length)
-    throw new ApiError(400, '未解析到可用的 TVBox / 苹果 CMS 影视源（需包含 /provide/vod 接口）')
+  if (!candidates.length && !lives.length)
+    throw new ApiError(400, '未解析到可用的 TVBox / 苹果 CMS / T4 影视源或直播源')
 
   const t = now()
   let added = 0
-  for (const item of candidates.slice(0, 50)) {
+  for (const item of candidates.slice(0, 80)) {
     try {
       assertSafeHttpUrl(item.apiUrl)
     }
@@ -142,7 +368,7 @@ export async function importMovieSources(req: Request, env: Env) {
     added++
   }
 
-  return { imported: added, totalParsed: candidates.length }
+  return { imported: added, totalParsed: candidates.length, lives: lives.slice(0, 20), parses: parses.slice(0, 20) }
 }
 
 export async function toggleMovieSource(req: Request, env: Env, params: Record<string, string>) {
@@ -164,7 +390,7 @@ export async function deleteMovieSource(req: Request, env: Env, params: Record<s
   return null
 }
 
-/** 代理请求苹果 CMS v10 接口，带 SSRF 防护与 5 分钟 D1 缓存 */
+/** 代理请求苹果 CMS v10 / T4 接口（自动兼容 JSON 与 XML），带 SSRF 防护与 5 分钟缓存 */
 export async function movieProxy(req: Request, env: Env) {
   await requireUser(req, env)
   const url = new URL(req.url)
@@ -190,19 +416,24 @@ export async function movieProxy(req: Request, env: Env) {
     return JSON.parse(cached.value)
 
   const res = await fetch(target.toString(), {
-    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OTools/1.0)', 'Accept': 'application/json, text/plain, */*' },
+    headers: { 'User-Agent': 'okhttp/4.12.0', 'Accept': 'application/json, text/xml, text/plain, */*' },
     signal: AbortSignal.timeout(8000),
   })
   if (!res.ok)
     throw new ApiError(502, `影视源返回异常（HTTP ${res.status}）`)
 
-  const text = await res.text()
+  const text = (await res.text()).trim()
   let data: unknown
-  try {
-    data = JSON.parse(text)
+  if (text.startsWith('<')) {
+    data = parseCmsXmlToJson(text)
   }
-  catch {
-    throw new ApiError(502, '该影视源未返回标准 JSON 数据')
+  else {
+    try {
+      data = JSON.parse(text)
+    }
+    catch {
+      throw new ApiError(502, '该影视源未返回标准 JSON/XML 数据')
+    }
   }
 
   await env.DB.prepare(
@@ -213,18 +444,78 @@ export async function movieProxy(req: Request, env: Env) {
   return data
 }
 
+/** 解析 TVBox M3U / TXT 直播源 */
+export async function parseLiveChannels(req: Request, env: Env) {
+  await requireUser(req, env)
+  const url = new URL(req.url)
+  const rawUrl = url.searchParams.get('url') || ''
+  const target = assertSafeHttpUrl(rawUrl, '直播源地址')
+  const res = await fetch(target.toString(), { headers: { 'User-Agent': 'okhttp/4.12.0' }, signal: AbortSignal.timeout(8000) })
+  if (!res.ok)
+    throw new ApiError(502, `拉取直播源失败（HTTP ${res.status}）`)
+
+  const text = await res.text()
+  const channels: Array<{ group: string, name: string, url: string }> = []
+  let group = '默认频道'
+
+  if (text.includes('#EXTM3U')) {
+    let pendingName = ''
+    let pendingGroup = '默认频道'
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line)
+        continue
+      if (line.startsWith('#EXTINF')) {
+        const g = line.match(/group-title="([^"]+)"/i)?.[1]
+        if (g)
+          pendingGroup = g
+        pendingName = line.split(',').pop()?.trim() || '频道'
+      }
+      else if (/^https?:\/\/.+/.test(line)) {
+        channels.push({ group: pendingGroup, name: pendingName || '频道', url: line })
+        pendingName = ''
+      }
+    }
+  }
+  else {
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line)
+        continue
+      if (line.includes('#genre#')) {
+        group = line.split(',')[0].trim() || '频道'
+        continue
+      }
+      const comma = line.indexOf(',')
+      if (comma > 0) {
+        const name = line.slice(0, comma).trim()
+        const chUrl = line.slice(comma + 1).trim()
+        if (/^https?:\/\/.+/.test(chUrl))
+          channels.push({ group, name, url: chUrl })
+      }
+    }
+  }
+
+  return channels.slice(0, 500)
+}
+
 async function probeSingleCmsSite(apiUrl: string): Promise<{ ok: boolean, latencyMs: number }> {
   const start = Date.now()
   try {
     const target = assertSafeHttpUrl(apiUrl)
     target.searchParams.set('ac', 'list')
     const res = await fetch(target.toString(), {
-      headers: { 'User-Agent': 'Mozilla/5.0' },
+      headers: { 'User-Agent': 'okhttp/4.12.0' },
       signal: AbortSignal.timeout(5000),
     })
     if (!res.ok)
       return { ok: false, latencyMs: Date.now() - start }
-    const json = await res.json().catch(() => null) as { list?: unknown[], class?: unknown[], code?: number } | null
+    const text = (await res.text()).trim()
+    if (text.startsWith('<')) {
+      const parsed = parseCmsXmlToJson(text)
+      return { ok: parsed.list.length > 0 || parsed.class.length > 0, latencyMs: Date.now() - start }
+    }
+    const json = JSON.parse(text) as { list?: unknown[], class?: unknown[] }
     const valid = Boolean(json && (Array.isArray(json.list) || Array.isArray(json.class)))
     return { ok: valid, latencyMs: Date.now() - start }
   }
@@ -236,7 +527,7 @@ async function probeSingleCmsSite(apiUrl: string): Promise<{ ok: boolean, latenc
 export async function listMoviePool(req: Request, env: Env) {
   await requireUser(req, env)
   const { results } = await env.DB.prepare(
-    `SELECT * FROM movie_source_pool ORDER BY CASE status WHEN 'ok' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, latency_ms ASC, id DESC LIMIT 100`,
+    `SELECT * FROM movie_source_pool ORDER BY CASE status WHEN 'ok' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, latency_ms ASC, id DESC LIMIT 120`,
   ).all()
   return results
 }
@@ -254,23 +545,33 @@ export async function syncAndProbeMoviePool(env: Env, force = false): Promise<{ 
 
   let synced = 0
   if (force) {
-    // 从 GitHub 搜索 TVBox 开源仓库并抓取常见订阅文件
+    // 通过 GitHub Search + 仓库文件树精确扫描 .json/.txt TVBox 配置文件
     try {
-      const ghRes = await fetch('https://api.github.com/search/repositories?q=tvbox+json&sort=stars&per_page=5', {
+      const ghRes = await fetch('https://api.github.com/search/repositories?q=tvbox+in:name,description&sort=updated&per_page=8', {
         headers: { 'User-Agent': 'otools-worker/1.0', 'Accept': 'application/vnd.github+json' },
         signal: AbortSignal.timeout(6000),
       })
       if (ghRes.ok) {
         const ghJson = await ghRes.json() as { items?: Array<{ full_name: string, default_branch: string, html_url: string }> }
-        const candidates = ['tvbox.json', 'config.json', 'api.json', 'jsm.json']
-        for (const repo of ghJson.items || []) {
-          for (const file of candidates) {
-            const rawUrl = `https://raw.githubusercontent.com/${repo.full_name}/${repo.default_branch || 'main'}/${file}`
+        for (const repo of (ghJson.items || []).slice(0, 6)) {
+          const branch = repo.default_branch || 'main'
+          const treeRes = await fetch(`https://api.github.com/repos/${repo.full_name}/git/trees/${branch}?recursive=1`, {
+            headers: { 'User-Agent': 'otools-worker/1.0', 'Accept': 'application/vnd.github+json' },
+            signal: AbortSignal.timeout(4000),
+          }).catch(() => null)
+          if (!treeRes?.ok)
+            continue
+          const treeJson = await treeRes.json().catch(() => null) as { tree?: Array<{ path: string, type: string }> } | null
+          const configPaths = (treeJson?.tree || [])
+            .filter(item => item.type === 'blob' && /\.(?:json|txt)$/i.test(item.path) && !/package|tsconfig|readme/i.test(item.path))
+            .slice(0, 5)
+          for (const item of configPaths) {
+            const rawUrl = `https://raw.githubusercontent.com/${repo.full_name}/${branch}/${item.path}`
             const r = await fetch(rawUrl, { signal: AbortSignal.timeout(4000) }).catch(() => null)
             if (!r?.ok)
               continue
-            const sites = extractTvboxSites(await r.text())
-            for (const s of sites.slice(0, 15)) {
+            const bundle = await extractTvboxBundle(await r.text())
+            for (const s of bundle.sites.slice(0, 20)) {
               try {
                 assertSafeHttpUrl(s.apiUrl)
                 await env.DB.prepare(
@@ -281,7 +582,7 @@ export async function syncAndProbeMoviePool(env: Env, force = false): Promise<{ 
               }
               catch {}
             }
-            if (sites.length)
+            if (bundle.sites.length)
               break
           }
         }
@@ -291,17 +592,20 @@ export async function syncAndProbeMoviePool(env: Env, force = false): Promise<{ 
   }
 
   const { results: rows } = await env.DB.prepare(
-    'SELECT id, api_url, fail_count FROM movie_source_pool ORDER BY last_checked_at ASC LIMIT 12',
+    'SELECT id, api_url, fail_count FROM movie_source_pool ORDER BY last_checked_at ASC LIMIT 16',
   ).all<{ id: number, api_url: string, fail_count: number }>()
 
   let okCount = 0
-  for (const row of rows) {
-    const res = await probeSingleCmsSite(row.api_url)
-    if (res.ok)
+  const results = await Promise.allSettled(rows.map(async row => ({ row, probe: await probeSingleCmsSite(row.api_url) })))
+  for (const r of results) {
+    if (r.status !== 'fulfilled')
+      continue
+    const { row, probe } = r.value
+    if (probe.ok)
       okCount++
     await env.DB.prepare(
       `UPDATE movie_source_pool SET status = ?, latency_ms = ?, last_checked_at = ?, fail_count = ? WHERE id = ?`,
-    ).bind(res.ok ? 'ok' : 'fail', res.latencyMs, t, res.ok ? 0 : row.fail_count + 1, row.id).run()
+    ).bind(probe.ok ? 'ok' : 'fail', probe.latencyMs, t, probe.ok ? 0 : row.fail_count + 1, row.id).run()
   }
 
   await env.DB.prepare(

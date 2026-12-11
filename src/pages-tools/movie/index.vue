@@ -2,6 +2,7 @@
 import type { ICmsVodItem, IMovieHistoryItem, IMoviePoolItem, IMovieSource } from '@/api/movie'
 import {
   deleteMovieSource,
+  fetchLiveChannels,
   importMovieSources,
   listMovieHistory,
   listMoviePool,
@@ -18,12 +19,16 @@ definePage({
   style: { navigationBarTitleText: '在线影视' },
 })
 
-type MovieTab = 'browse' | 'history' | 'sources'
+type MovieTab = 'browse' | 'live' | 'history' | 'sources'
 
 const activeTab = ref<MovieTab>('browse')
 const sources = ref<IMovieSource[]>([])
 const pool = ref<IMoviePoolItem[]>([])
 const history = ref<IMovieHistoryItem[]>([])
+const lives = ref<Array<{ name: string, url: string }>>(uni.getStorageSync('otools:movie:lives') || [])
+const liveChannels = ref<Array<{ group: string, name: string, url: string }>>([])
+const liveUrl = ref('')
+const loadingLive = ref(false)
 
 const activeSourceId = ref<number>(0)
 const categories = ref<Array<{ type_id: number | string, type_name: string }>>([])
@@ -232,7 +237,11 @@ async function handleImport() {
   importing.value = true
   try {
     const res = await importMovieSources(val)
-    toast(`成功导入 ${res.imported} 个影视源`, 'success')
+    if (res.lives?.length) {
+      lives.value = res.lives
+      uni.setStorageSync('otools:movie:lives', res.lives)
+    }
+    toast(`成功导入 ${res.imported} 个影视源${res.lives?.length ? `，${res.lives.length} 个直播源` : ''}`, 'success')
     importInput.value = ''
     await loadSources()
     if (enabledSources.value.length && !vodList.value.length)
@@ -241,6 +250,23 @@ async function handleImport() {
   finally {
     importing.value = false
   }
+}
+
+async function loadLiveList(url: string) {
+  loadingLive.value = true
+  try {
+    liveChannels.value = await fetchLiveChannels(url)
+  }
+  finally {
+    loadingLive.value = false
+  }
+}
+
+function playLiveChannel(ch: { name: string, url: string }) {
+  playerOpen.value = true
+  currentVod.value = { vod_id: ch.url, vod_name: ch.name, _apiUrl: '' }
+  playGroups.value = [{ from: '电视直播', episodes: [{ name: ch.name, url: ch.url }] }]
+  playEpisode(0, 0)
 }
 
 async function handleImportFromPool(item: IMoviePoolItem) {
@@ -277,11 +303,12 @@ async function handleSaveToDrive() {
 <template>
   <ot-tool-layout>
     <!-- 顶部 Tab -->
-    <view class="grid grid-cols-3 gap-1.5 rounded-12px bg-[var(--ot-fill)] p-1">
+    <view class="grid grid-cols-4 gap-1 rounded-12px bg-[var(--ot-fill)] p-1">
       <view
         v-for="t in ([
-          { key: 'browse', label: '发现与搜索' },
-          { key: 'history', label: '观看历史' },
+          { key: 'browse', label: '发现' },
+          { key: 'live', label: '直播' },
+          { key: 'history', label: '历史' },
           { key: 'sources', label: '影视源' },
         ] as const)"
         :key="t.key"
@@ -399,7 +426,40 @@ async function handleSaveToDrive() {
       </ot-panel>
     </template>
 
-    <!-- Tab 2: 观看历史 -->
+    <!-- Tab 2: 电视直播 -->
+    <ot-panel v-else-if="activeTab === 'live'" title="电视直播（TVBox Lives / M3U / TXT）">
+      <view class="flex flex-wrap items-center gap-2">
+        <input v-model="liveUrl" class="ot-input h-32px min-w-160px flex-1 text-12px" placeholder="输入 M3U / TVBox TXT 直播源地址…">
+        <wd-button size="small" :loading="loadingLive" @click="loadLiveList(liveUrl)">
+          加载频道
+        </wd-button>
+      </view>
+      <view v-if="lives.length" class="mt-2 flex flex-wrap gap-1.5">
+        <text
+          v-for="l in lives"
+          :key="l.url"
+          class="cursor-pointer rounded-full bg-[var(--ot-fill)] px-2.5 py-1 text-11px text-sub"
+          @click="liveUrl = l.url; loadLiveList(l.url)"
+        >
+          {{ l.name }}
+        </text>
+      </view>
+      <view v-if="!liveChannels.length" class="py-8 text-center text-12px text-muted">
+        暂无频道，导入 TVBox 订阅后会自动提取直播源或手动输入 M3U 地址
+      </view>
+      <view v-else class="grid grid-cols-2 mt-3 max-h-420px gap-1.5 overflow-y-auto sm:grid-cols-4">
+        <view
+          v-for="(ch, i) in liveChannels"
+          :key="`${i}-${ch.name}`"
+          class="cursor-pointer truncate border border-[var(--ot-border)] rounded-8px px-2.5 py-2 text-12px text-main hover:bg-[var(--ot-fill)]"
+          @click="playLiveChannel(ch)"
+        >
+          {{ ch.name }}
+        </view>
+      </view>
+    </ot-panel>
+
+    <!-- Tab 3: 观看历史 -->
     <ot-panel v-else-if="activeTab === 'history'" title="最近观看">
       <view v-if="!history.length" class="py-10 text-center text-13px text-muted">
         暂无观看记录

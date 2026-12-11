@@ -312,3 +312,312 @@ export async function saveMusicToDrive(req: Request, env: Env) {
     throw e
   }
 }
+
+export interface NormalizedMusicSong {
+  id: string
+  name: string
+  singer: string
+  source: 'kw' | 'kg' | 'wy'
+  interval: string
+  meta: Record<string, unknown>
+}
+
+function formatDurationSec(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0)
+    return ''
+  const s = Math.floor(sec)
+  const m = Math.floor(s / 60)
+  const r = s % 60
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+}
+
+function stripHtmlTags(input: string): string {
+  return input.replace(/<[^>]+>/g, '').trim()
+}
+
+export function normalizeKwSongs(rawList: unknown[]): NormalizedMusicSong[] {
+  const out: NormalizedMusicSong[] = []
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object')
+      continue
+    const r = item as Record<string, unknown>
+    const rawId = String(r.MUSICRID || r.rid || r.id || '').replace(/^MUSIC_/, '').trim()
+    const name = stripHtmlTags(String(r.SONGNAME || r.NAME || r.name || ''))
+    if (!rawId || !name)
+      continue
+    const singer = stripHtmlTags(String(r.ARTIST || r.artist || '未知歌手')).replace(/&/g, '、')
+    const albumName = stripHtmlTags(String(r.ALBUM || r.album || ''))
+    const pic = String(r.hts_MVPIC || r.albumpic || r.pic || '')
+    const duration = Number(r.DURATION || r.duration || 0)
+    out.push({
+      id: rawId,
+      name,
+      singer,
+      source: 'kw',
+      interval: formatDurationSec(duration),
+      meta: { songId: rawId, albumName, picUrl: pic },
+    })
+  }
+  return out
+}
+
+export function normalizeKgSongs(rawList: unknown[]): NormalizedMusicSong[] {
+  const out: NormalizedMusicSong[] = []
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object')
+      continue
+    const r = item as Record<string, unknown>
+    const hash = String(r.FileHash || r.hash || '').trim()
+    const name = stripHtmlTags(String(r.SongName || r.songname || ''))
+    if (!hash || !name)
+      continue
+    const singer = stripHtmlTags(String(r.SingerName || r.singername || '未知歌手'))
+    const albumName = stripHtmlTags(String(r.AlbumName || r.album_name || ''))
+    const duration = Number(r.Duration || r.duration || 0)
+    out.push({
+      id: hash,
+      name,
+      singer,
+      source: 'kg',
+      interval: formatDurationSec(duration),
+      meta: { songId: hash, hash, albumName },
+    })
+  }
+  return out
+}
+
+export function normalizeWySongs(rawList: unknown[]): NormalizedMusicSong[] {
+  const out: NormalizedMusicSong[] = []
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object')
+      continue
+    const r = item as Record<string, unknown>
+    const id = String(r.id || '').trim()
+    const name = String(r.name || '').trim()
+    if (!id || !name)
+      continue
+    const artists = Array.isArray(r.artists) ? r.artists : (Array.isArray(r.ar) ? r.ar : [])
+    const singer = artists
+      .map(a => (a && typeof a === 'object' ? String((a as Record<string, unknown>).name || '') : ''))
+      .filter(Boolean)
+      .join('、') || '未知歌手'
+    const album = (r.album || r.al || {}) as Record<string, unknown>
+    const albumName = String(album.name || '')
+    const picUrl = String(album.picUrl || '')
+    const durationMs = Number(r.duration || r.dt || 0)
+    out.push({
+      id,
+      name,
+      singer,
+      source: 'wy',
+      interval: formatDurationSec(Math.round(durationMs / 1000)),
+      meta: { songId: id, albumName, picUrl },
+    })
+  }
+  return out
+}
+
+export async function searchMusic(req: Request, env: Env) {
+  await requireUser(req, env)
+  const url = new URL(req.url)
+  const kw = (url.searchParams.get('kw') || '').trim()
+  const source = (url.searchParams.get('source') || 'kw') as 'kw' | 'kg' | 'wy'
+  const page = Math.max(1, Math.min(20, Number(url.searchParams.get('page') || 1)))
+  if (!kw)
+    throw new ApiError(400, '请输入搜索关键词')
+
+  if (source === 'kg') {
+    const api = `https://songsearch.kugou.com/song_search_v2?keyword=${encodeURIComponent(kw)}&page=${page}&pagesize=20&userid=-1&clientver=&platform=WebFilter&tag=em&filter=2&iscorrection=1&privilege_filter=0`
+    const res = await fetch(api, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) })
+    const data = await res.json().catch(() => null) as { data?: { lists?: unknown[] } } | null
+    return { source, list: normalizeKgSongs(data?.data?.lists || []) }
+  }
+
+  if (source === 'wy') {
+    const offset = (page - 1) * 20
+    const api = `https://music.163.com/api/search/get/web?s=${encodeURIComponent(kw)}&type=1&limit=20&offset=${offset}`
+    const res = await fetch(api, {
+      headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://music.163.com/' },
+      signal: AbortSignal.timeout(8000),
+    })
+    const data = await res.json().catch(() => null) as { result?: { songs?: unknown[] } } | null
+    return { source, list: normalizeWySongs(data?.result?.songs || []) }
+  }
+
+  const api = `https://search.kuwo.cn/r.s?all=${encodeURIComponent(kw)}&ft=music&itemset=web_2013&client=kt&cluster=0&strategy=2012&encoding=utf8&rformat=json&mobi=1&vipver=1&pn=${page - 1}&rn=20`
+  const res = await fetch(api, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) })
+  const raw = await res.text()
+  let parsed: { abslist?: unknown[] } | null = null
+  try {
+    parsed = JSON.parse(raw)
+  }
+  catch {
+    try {
+      parsed = JSON.parse(raw.replace(/'/g, '"'))
+    }
+    catch {
+      parsed = null
+    }
+  }
+  return { source: 'kw', list: normalizeKwSongs(parsed?.abslist || []) }
+}
+
+export async function getMusicRanks(req: Request, env: Env) {
+  await requireUser(req, env)
+  const url = new URL(req.url)
+  const source = url.searchParams.get('source') === 'kw' ? 'kw' : 'wy'
+  const cacheKey = `music_ranks_cache_${source}`
+  const cached = await env.DB.prepare('SELECT value, updated_at FROM site_settings WHERE key = ?')
+    .bind(cacheKey)
+    .first<{ value: string, updated_at: number }>()
+  const t = now()
+  if (cached && t - cached.updated_at < 3600) {
+    try {
+      return { source, list: JSON.parse(cached.value) as NormalizedMusicSong[], cached: true }
+    }
+    catch {}
+  }
+
+  let list: NormalizedMusicSong[] = []
+  if (source === 'wy') {
+    const res = await fetch('https://music.163.com/api/playlist/detail?id=3778678', {
+      headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://music.163.com/' },
+      signal: AbortSignal.timeout(9000),
+    })
+    const data = await res.json().catch(() => null) as { result?: { tracks?: unknown[] } } | null
+    list = normalizeWySongs((data?.result?.tracks || []).slice(0, 30))
+  }
+  else {
+    const res = await fetch('https://search.kuwo.cn/r.s?all=%E7%83%AD%E6%AD%8C&ft=music&itemset=web_2013&client=kt&cluster=0&strategy=2012&encoding=utf8&rformat=json&mobi=1&vipver=1&pn=0&rn=30', {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(9000),
+    })
+    const raw = await res.text()
+    try {
+      const parsed = JSON.parse(raw) as { abslist?: unknown[] }
+      list = normalizeKwSongs(parsed?.abslist || [])
+    }
+    catch {
+      list = []
+    }
+  }
+
+  if (list.length) {
+    await env.DB.prepare(
+      `INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    ).bind(cacheKey, JSON.stringify(list), t).run()
+  }
+
+  return { source, list, cached: false }
+}
+
+export async function getMusicLyric(req: Request, env: Env) {
+  await requireUser(req, env)
+  const url = new URL(req.url)
+  const source = url.searchParams.get('source') || 'kw'
+  const id = (url.searchParams.get('id') || '').trim()
+  if (!id)
+    throw new ApiError(400, '缺少歌曲 ID')
+
+  if (source === 'wy') {
+    const res = await fetch(`https://music.163.com/api/song/lyric?id=${encodeURIComponent(id)}&lv=1&kv=1&tv=-1`, {
+      headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://music.163.com/' },
+      signal: AbortSignal.timeout(8000),
+    })
+    const data = await res.json().catch(() => null) as { lrc?: { lyric?: string } } | null
+    return { lyric: data?.lrc?.lyric || '' }
+  }
+
+  if (source === 'kg') {
+    const searchRes = await fetch(`https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=&hash=${encodeURIComponent(id)}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(8000),
+    })
+    const searchData = await searchRes.json().catch(() => null) as { candidates?: Array<{ id?: string, accesskey?: string }> } | null
+    const cand = searchData?.candidates?.[0]
+    if (!cand?.id || !cand?.accesskey)
+      return { lyric: '' }
+    const dlRes = await fetch(`https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(cand.id)}&accesskey=${encodeURIComponent(cand.accesskey)}&fmt=lrc&charset=utf8`, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(8000),
+    })
+    const dlData = await dlRes.json().catch(() => null) as { content?: string } | null
+    if (!dlData?.content)
+      return { lyric: '' }
+    try {
+      const bin = atob(dlData.content)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++)
+        bytes[i] = bin.charCodeAt(i)
+      return { lyric: new TextDecoder().decode(bytes) }
+    }
+    catch {
+      return { lyric: '' }
+    }
+  }
+
+  // Kuwo lyric
+  const res = await fetch(`https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${encodeURIComponent(id)}&httpsStatus=1`, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    signal: AbortSignal.timeout(8000),
+  })
+  const data = await res.json().catch(() => null) as { data?: { lrclist?: Array<{ lineLyric?: string, time?: string }> } } | null
+  const lines = data?.data?.lrclist || []
+  const lrc = lines.map((line) => {
+    const sec = Number(line.time || 0)
+    const m = Math.floor(sec / 60)
+    const s = (sec % 60).toFixed(2).padStart(5, '0')
+    return `[${String(m).padStart(2, '0')}:${s}]${line.lineLyric || ''}`
+  }).join('\n')
+  return { lyric: lrc }
+}
+
+export async function addSongToPlaylist(req: Request, env: Env) {
+  const user = await requireUser(req, env)
+  const body = await readJson(req)
+  const playlistId = body.playlistId ? Number(body.playlistId) : 0
+  const nameInput = str(body.name, '歌单名称', { max: 80 }) || '我喜欢的音乐'
+  const song = body.song as NormalizedMusicSong | undefined
+  if (!song || !song.id || !song.name)
+    throw new ApiError(400, '缺少歌曲信息')
+
+  const t = now()
+  let row: { id: number, name: string, songs_json: string } | null = null
+  if (playlistId > 0) {
+    row = await env.DB.prepare('SELECT id, name, songs_json FROM music_playlists WHERE id = ? AND user_id = ?')
+      .bind(playlistId, user.id)
+      .first()
+  }
+  else {
+    row = await env.DB.prepare('SELECT id, name, songs_json FROM music_playlists WHERE user_id = ? AND name = ?')
+      .bind(user.id, nameInput)
+      .first()
+  }
+
+  if (!row) {
+    const songs = [song]
+    const res = await env.DB.prepare(
+      `INSERT INTO music_playlists (user_id, name, source, songs_json, song_count, updated_at, created_at)
+       VALUES (?, ?, 'lx', ?, 1, ?, ?)`,
+    ).bind(user.id, nameInput, JSON.stringify(songs), t, t).run()
+    return { ok: true, playlistId: res.meta.last_row_id, name: nameInput, songCount: 1 }
+  }
+
+  let songs: NormalizedMusicSong[] = []
+  try {
+    songs = JSON.parse(row.songs_json || '[]')
+  }
+  catch {
+    songs = []
+  }
+  const exists = songs.some(s => s.id === song.id && s.source === song.source)
+  if (!exists)
+    songs.unshift(song)
+
+  await env.DB.prepare('UPDATE music_playlists SET songs_json = ?, song_count = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+    .bind(JSON.stringify(songs.slice(0, 2000)), songs.length, t, row.id, user.id)
+    .run()
+
+  return { ok: true, playlistId: row.id, name: row.name, songCount: songs.length }
+}

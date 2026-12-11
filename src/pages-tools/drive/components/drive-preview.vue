@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ParsedAudioMeta } from '../lib/audio-lyrics'
 import type { PreviewKind } from '../utils'
+import { unzipSync } from 'fflate'
 import { renderMarkdown } from '@/pages-tools/notes/markdown'
 import { copyText } from '@/utils/common'
 import { triggerDownloadH5 } from '@/utils/download'
@@ -141,7 +142,6 @@ watch(() => [open.value, props.previewUrl, props.kind, props.name] as const, asy
       if (!res.ok)
         throw new Error(`HTTP ${res.status}`)
       const buf = new Uint8Array(await res.arrayBuffer())
-      const { unzipSync } = await import('fflate')
       const files = unzipSync(buf)
       zipEntries.value = Object.entries(files)
         .filter(([k]) => !k.endsWith('/'))
