@@ -152,6 +152,7 @@ export async function hfPut(
           'Content-Type': opts.mime || 'application/octet-stream',
         },
         body: buf,
+        signal: AbortSignal.timeout(55000),
       })
       if (!putRes.ok)
         throw new ApiError(502, `Hugging Face 对象上传失败（HTTP ${putRes.status}）`)

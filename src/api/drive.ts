@@ -290,8 +290,9 @@ export async function uploadDriveFileH5(
     }
   }
 
-  // <= 50 MB：直接流式上传
-  if (file.size <= DRIVE_DIRECT_LIMIT) {
+  // <= 20 MB（或显式指定 HF 直传且 <= 50 MB）：直接流式上传；> 20 MB 优先走 3 并发分片上传
+  const useDirect = file.size <= (provider === 'hf' ? DRIVE_DIRECT_LIMIT : 20 * 1024 * 1024)
+  if (useDirect) {
     const providerParam = provider ? `&provider=${encodeURIComponent(provider)}` : ''
     const qs = `parentId=${parentId}&sha256=${encodeURIComponent(sha256)}${providerParam}`
     const res = await xhrUpload(

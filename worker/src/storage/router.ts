@@ -36,14 +36,18 @@ export function pickProviderFromConfig(
     return preferred
   }
 
+  const MAX_HF_WORKER_BYTES = 35 * 1024 * 1024
   const mode = modeOverride || cfg.routingMode
   const order: StorageProviderId[] = []
   if (mode === 'auto') {
     if (cfg.autoTgThresholdBytes > 0 && size >= cfg.autoTgThresholdBytes && isProviderAvailable(env, cfg, 'tg'))
       order.push('tg')
-    if (size >= cfg.autoThresholdBytes && isProviderAvailable(env, cfg, 'hf'))
+    if (size <= MAX_HF_WORKER_BYTES && size >= cfg.autoThresholdBytes && isProviderAvailable(env, cfg, 'hf'))
       order.push('hf')
-    order.push('r2', 'hf', 'tg')
+    if (size <= MAX_HF_WORKER_BYTES)
+      order.push('r2', 'hf', 'tg')
+    else
+      order.push('tg', 'r2')
   }
   else if (mode === 'hf') {
     order.push('hf', 'r2', 'tg')

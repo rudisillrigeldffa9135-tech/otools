@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import { createDriveBatchShare, createDriveShare, deleteDriveShare, listDriveShares } from '@/api/drive'
 import { copyText, toast } from '@/utils/common'
 import { getShareOrigin } from '@/utils/site'
+import QrView from '../../qrcode/components/qr-view.vue'
 
 const props = defineProps<{
   target: IDriveNode | null
@@ -30,6 +31,7 @@ const password = ref('')
 const creating = ref(false)
 const createdShare = ref<IDriveShare | null>(null)
 const shares = ref<IDriveShare[]>([])
+const qrPreviewShare = ref<IDriveShare | null>(null)
 
 function shareUrl(code: string) {
   return `${getShareOrigin()}/#/pages-tools/drive/share?code=${encodeURIComponent(code)}`
@@ -42,6 +44,7 @@ async function loadShares() {
 watch(open, (v) => {
   if (v) {
     createdShare.value = null
+    qrPreviewShare.value = null
     password.value = ''
     ttl.value = 7 * 86400
     loadShares()
@@ -113,6 +116,13 @@ async function cancelShare(id: number) {
           <view class="mt-1.5 text-right text-[var(--wot-color-theme)] font-500" @click="copyText(shareUrl(createdShare.code))">
             再次复制链接
           </view>
+          <view class="mt-3 flex justify-center">
+            <QrView
+              :text="shareUrl(createdShare.code)"
+              :note="activeTargets.length === 1 ? activeTargets[0].name : `轻网盘 ${activeTargets.length} 项文件`"
+              :size="160"
+            />
+          </view>
         </view>
       </template>
 
@@ -133,10 +143,19 @@ async function cancelShare(id: number) {
               下载 {{ s.downloads }} 次 · {{ s.expiresAt ? `${dayjs(s.expiresAt * 1000).format('MM-DD HH:mm')} 失效` : '永久有效' }}
             </view>
           </view>
+          <text class="shrink-0 cursor-pointer text-[var(--wot-color-theme)]" @click="qrPreviewShare = qrPreviewShare?.id === s.id ? null : s">二维码</text>
           <text class="shrink-0 cursor-pointer text-[var(--wot-color-theme)]" @click="copyText(shareUrl(s.code))">复制</text>
           <text class="shrink-0 cursor-pointer text-red-500" @click="cancelShare(s.id)">撤销</text>
         </view>
       </scroll-view>
+
+      <view v-if="qrPreviewShare" class="mt-3 flex flex-col items-center rounded-10px bg-[var(--ot-fill)] p-3">
+        <QrView
+          :text="shareUrl(qrPreviewShare.code)"
+          :note="qrPreviewShare.nodeName || qrPreviewShare.code"
+          :size="160"
+        />
+      </view>
     </view>
   </wd-popup>
 </template>

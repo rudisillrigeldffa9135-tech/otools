@@ -17,7 +17,9 @@ import {
   syncMusicPool,
   toggleMusicSource,
 } from '@/api/music'
+import { authHeader } from '@/api/files'
 import { fetchEmbeddedAudioMeta, parseLrc } from '@/pages-tools/drive/lib/audio-lyrics'
+import { getEnvBaseUrl } from '@/utils'
 import { copyText, toast } from '@/utils/common'
 import { parseLxPlaylistBytes, parseLxPlaylistJson } from './lib/lx-import'
 import { resolveMusicUrlInSandbox } from './lib/lx-sandbox'
@@ -52,6 +54,8 @@ const AUDIO_TAG = 'audio'
 const audioRef = ref<HTMLAudioElement | null>(null)
 const currentSong = ref<ILxSong | null>(null)
 const currentAudioUrl = ref('')
+const rawResolvedUrl = ref('')
+const proxyTried = ref(false)
 const playQueue = ref<ILxSong[]>([])
 const playMode = ref<PlayMode>('order')
 const quality = ref<'128k' | '320k' | 'flac'>('320k')
@@ -122,14 +126,35 @@ const playModeLabel = computed(() => {
   return '列表顺序'
 })
 
-async function loadRanks() {
-  loadingRanks.value = true
+function musicStreamUrl(rawUrl: string) {
+  const token = (authHeader().Authorization || '').replace(/^Bearer\s+/i, '')
+  return `${getEnvBaseUrl()}/music/stream?url=${encodeURIComponent(rawUrl)}&token=${encodeURIComponent(token)}`
+}
+
+async function loadRanks(force = false) {
+  const cacheKey = `otools:music:ranks:${rankSource.value}`
+  if (!force) {
+    try {
+      const cached = uni.getStorageSync(cacheKey) as { ts?: number, list?: ILxSong[] } | null
+      if (cached?.list?.length) {
+        rankSongs.value = cached.list
+        if (cached.ts && Date.now() - cached.ts < 30 * 60 * 1000)
+          return
+      }
+    }
+    catch {}
+  }
+
+  loadingRanks.value = !rankSongs.value.length
   try {
     const res = await getMusicRanks(rankSource.value)
     rankSongs.value = res.list || []
+    if (rankSongs.value.length)
+      uni.setStorageSync(cacheKey, { ts: Date.now(), list: rankSongs.value })
   }
   catch {
-    rankSongs.value = []
+    if (!rankSongs.value.length)
+      rankSongs.value = []
   }
   finally {
     loadingRanks.value = false
@@ -227,9 +252,17 @@ async function playSong(song: ILxSong, queueContext?: ILxSong[]) {
     }
     if (!resolvedUrl)
       return toast(lastErr || '所有启用音源均无法解析该歌曲')
-    currentAudioUrl.value = resolvedUrl
+    rawResolvedUrl.value = resolvedUrl
+    if (resolvedUrl.startsWith('http://')) {
+      proxyTried.value = true
+      currentAudioUrl.value = musicStreamUrl(resolvedUrl)
+    }
+    else {
+      proxyTried.value = false
+      currentAudioUrl.value = resolvedUrl
+    }
     // #ifdef H5
-    fetchEmbeddedAudioMeta(resolvedUrl).then((meta) => {
+    fetchEmbeddedAudioMeta(currentAudioUrl.value).then((meta) => {
       audioMeta.value = meta
     })
     // #endif
@@ -277,6 +310,15 @@ function onAudioTimeUpdate(e: Event) {
   const target = e.target as HTMLAudioElement | null
   if (target)
     audioTime.value = target.currentTime
+}
+
+function onAudioError() {
+  if (!proxyTried.value && rawResolvedUrl.value) {
+    proxyTried.value = true
+    currentAudioUrl.value = musicStreamUrl(rawResolvedUrl.value)
+    return
+  }
+  toast('音频加载失败，可尝试切换其它音源或音质')
 }
 
 function seekAudio(timeSec: number) {
@@ -609,6 +651,12 @@ function sourceTagLabel(s: string) {
             >
               酷我热歌
             </view>
+            <view
+              class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-500 dark:bg-slate-800"
+              @click="loadRanks(true)"
+            >
+              刷新
+            </view>
           </view>
         </view>
         <view v-if="loadingRanks" class="py-6 text-center text-xs text-slate-400">
@@ -834,7 +882,7 @@ function sourceTagLabel(s: string) {
     <view
       v-if="currentSong"
       class="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-slate-800 dark:bg-slate-900/95"
-      :class="playerFullscreen ? 'top-0 z-50 flex flex-col justify-between py-4' : ''"
+      :class="playerFullscreen ? 'top-0 z-[1000] flex flex-col justify-between pt-14 pb-4' : ''"
     >
       <!-- 展开的歌词 / 队列 / 音质面板 -->
       <view
@@ -898,6 +946,8 @@ function sourceTagLabel(s: string) {
         <scroll-view
           v-if="drawerTab === 'lyric'"
           scroll-y
+          scroll-with-animation
+          :scroll-into-view="activeLyricIdx >= 0 ? `lrc-line-${activeLyricIdx}` : ''"
           class="rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60"
           :class="playerFullscreen ? 'flex-1 min-h-0' : 'h-44'"
         >
@@ -907,6 +957,7 @@ function sourceTagLabel(s: string) {
           <view v-else class="space-y-1.5">
             <view
               v-for="(line, idx) in displayLrcLines"
+              :id="`lrc-line-${idx}`"
               :key="idx"
               class="text-xs transition-colors"
               :class="idx === activeLyricIdx ? 'text-emerald-500 font-semibold' : 'text-slate-500'"
@@ -990,6 +1041,7 @@ function sourceTagLabel(s: string) {
         class="mt-1.5 h-8 w-full"
         @ended="onAudioEnded"
         @timeupdate="onAudioTimeUpdate"
+        @error="onAudioError"
       />
       <!-- #endif -->
     </view>

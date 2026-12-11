@@ -1,6 +1,6 @@
 import type { DriveNodeRow } from './drive'
 import type { Env } from './lib'
-import { requireUser } from './auth'
+import { requireUser, requireUserOrQueryToken } from './auth'
 import { createDirNode, driveObjectKey, sanitizeDriveName, sanitizeMime } from './drive'
 import { ApiError, now, readJson, str } from './lib'
 import { assertSafeHttpUrl } from './storage/net-guard'
@@ -131,6 +131,42 @@ export async function musicProxy(req: Request, env: Env) {
     body: parsedBody,
     rawBody: text,
   }
+}
+
+/** 代理音频流（解决 http:// 混合内容拦截、Range 拖动与 Referer 防盗链） */
+export async function musicStream(req: Request, env: Env) {
+  await requireUserOrQueryToken(req, env)
+  const url = new URL(req.url)
+  const rawUrl = url.searchParams.get('url') || ''
+  const target = assertSafeHttpUrl(rawUrl, '音频流地址')
+
+  const headers = new Headers()
+  headers.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36')
+  const range = req.headers.get('Range')
+  if (range)
+    headers.set('Range', range)
+
+  const upstream = await fetch(target.toString(), {
+    headers,
+    signal: AbortSignal.timeout(25000),
+  })
+  if (!upstream.ok && upstream.status !== 206)
+    throw new ApiError(502, `拉取音频流失败（HTTP ${upstream.status}）`)
+
+  const respHeaders = new Headers()
+  for (const h of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges']) {
+    const v = upstream.headers.get(h)
+    if (v)
+      respHeaders.set(h, v)
+  }
+  if (!respHeaders.has('Content-Type'))
+    respHeaders.set('Content-Type', 'audio/mpeg')
+  respHeaders.set('Cache-Control', 'public, max-age=3600')
+
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: respHeaders,
+  })
 }
 
 export async function listMusicPool(req: Request, env: Env) {

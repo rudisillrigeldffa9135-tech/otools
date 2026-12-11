@@ -315,7 +315,7 @@ async function enqueueFilesH5(files: FileList | File[]) {
   const arr = Array.from(files)
   if (!arr.length)
     return
-  for (const f of arr) {
+  const tasks = arr.map((f) => {
     const controller = new AbortController()
     const task = reactive<UploadTask>({
       id: `${Date.now()}-${Math.random()}`,
@@ -326,23 +326,33 @@ async function enqueueFilesH5(files: FileList | File[]) {
       controller,
     })
     uploads.value.unshift(task)
-    try {
-      await uploadDriveFileH5(
-        f,
-        currentFolderId.value,
-        (pct) => { task.progress = pct },
-        controller.signal,
-        uploadProvider.value || undefined,
-      )
-      task.status = 'done'
-      task.progress = 100
-      load()
-    }
-    catch (e: any) {
-      task.status = 'error'
-      task.error = e?.message || '上传失败'
+    return { file: f, task }
+  })
+
+  let nextIdx = 0
+  const CONCURRENCY = Math.min(3, tasks.length)
+  const worker = async () => {
+    while (nextIdx < tasks.length) {
+      const { file: f, task } = tasks[nextIdx++]
+      try {
+        await uploadDriveFileH5(
+          f,
+          currentFolderId.value,
+          (pct) => { task.progress = pct },
+          task.controller?.signal,
+          uploadProvider.value || undefined,
+        )
+        task.status = 'done'
+        task.progress = 100
+        load()
+      }
+      catch (e: any) {
+        task.status = 'error'
+        task.error = e?.message || '上传失败'
+      }
     }
   }
+  await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
 }
 
 function cancelUpload(task: UploadTask) {
@@ -537,6 +547,21 @@ function openBatchShare() {
   shareOpen.value = true
 }
 
+async function batchDownload() {
+  const list = items.value.filter(i => selectedIds.has(i.id) && !i.isDir)
+  if (!list.length)
+    return toast('请选择至少一个文件（不支持直接批量下载文件夹）')
+  let idx = 0
+  const CONCURRENCY = Math.min(3, list.length)
+  const worker = async () => {
+    while (idx < list.length) {
+      const node = list[idx++]
+      await downloadNode(node).catch(() => {})
+    }
+  }
+  await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
+}
+
 function openNodeActions(node: IDriveNode) {
   if (trashedMode.value) {
     uni.showActionSheet({
@@ -701,6 +726,9 @@ function openNodeActions(node: IDriveNode) {
           </text>
           <view class="flex-1" />
           <template v-if="!trashedMode">
+            <wd-button size="small" type="info" plain @click="batchDownload">
+              批量下载
+            </wd-button>
             <wd-button size="small" type="info" plain @click="openBatchShare">
               批量分享
             </wd-button>
@@ -885,7 +913,7 @@ function openNodeActions(node: IDriveNode) {
             class="shrink-0 text-12px"
             :class="u.status === 'done' ? 'text-emerald-500' : u.status === 'error' ? 'text-red-500' : 'text-[var(--wot-color-theme)]'"
           >
-            {{ u.status === 'done' ? '完成' : u.status === 'error' ? (u.error || '失败') : `${u.progress}%` }}
+            {{ u.status === 'done' ? '完成' : u.status === 'error' ? '失败' : `${u.progress}%` }}
           </text>
           <text v-if="u.status === 'uploading'" class="shrink-0 cursor-pointer text-12px text-red-500" @click="cancelUpload(u)">
             取消
@@ -896,6 +924,9 @@ function openNodeActions(node: IDriveNode) {
             class="h-full transition-all"
             :style="{ width: `${u.progress}%`, background: u.status === 'error' ? '#ef4444' : 'var(--wot-color-theme)' }"
           />
+        </view>
+        <view v-if="u.status === 'error' && u.error" class="mt-1 break-all text-11px text-red-500 leading-relaxed">
+          {{ u.error }}
         </view>
       </view>
     </ot-panel>

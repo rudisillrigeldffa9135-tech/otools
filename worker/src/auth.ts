@@ -45,6 +45,16 @@ export async function requireUser(req: Request, env: Env): Promise<SessionUser> 
   return user
 }
 
+export async function requireUserOrQueryToken(req: Request, env: Env): Promise<SessionUser> {
+  const token = bearerToken(req) || new URL(req.url).searchParams.get('token') || ''
+  if (!token)
+    throw new ApiError(401, '请先登录')
+  const user = await findSessionUser(env, token)
+  if (!user)
+    throw new ApiError(401, '登录已过期，请重新登录')
+  return user
+}
+
 /** 允许匿名访问的接口使用：已登录返回用户，未登录或会话失效返回 null */
 export async function optionalUser(req: Request, env: Env): Promise<SessionUser | null> {
   const token = bearerToken(req)
