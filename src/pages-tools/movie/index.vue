@@ -1,6 +1,5 @@
 <script lang="ts" setup>
 import type { ICmsVodItem, IMovieHistoryItem, IMoviePoolItem, IMovieSource } from '@/api/movie'
-import Hls from 'hls.js'
 import {
   deleteMovieSource,
   fetchLiveChannels,
@@ -53,7 +52,6 @@ const activeGroupIdx = ref(0)
 const activeEpIdx = ref(0)
 const VIDEO_TAG = 'video'
 const videoRef = ref<HTMLVideoElement | null>(null)
-let hlsInstance: { destroy: () => void } | null = null
 
 const enabledSources = computed(() => sources.value.filter(s => s.enabled))
 const currentSource = computed(() => enabledSources.value.find(s => s.id === activeSourceId.value) || enabledSources.value[0] || null)
@@ -206,40 +204,12 @@ async function playEpisode(gIdx: number, eIdx: number) {
   // #ifdef H5
   await nextTick()
   const video = videoRef.value
-  if (!video)
-    return
-  if (hlsInstance) {
-    hlsInstance.destroy()
-    hlsInstance = null
-  }
-  if (/\.m3u8(?:\?|$)/i.test(ep.url)) {
-    if (Hls.isSupported()) {
-      const hls = new Hls()
-      hls.loadSource(ep.url)
-      hls.attachMedia(video)
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        video.play().catch(() => {})
-      })
-      hlsInstance = hls
-    }
-    else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = ep.url
-      video.play().catch(() => {})
-    }
-  }
-  else {
+  if (video) {
     video.src = ep.url
     video.play().catch(() => {})
   }
   // #endif
 }
-
-watch(playerOpen, (v) => {
-  if (!v && hlsInstance) {
-    hlsInstance.destroy()
-    hlsInstance = null
-  }
-})
 
 async function handleImport() {
   const val = importInput.value.trim()
@@ -589,6 +559,7 @@ async function handleSaveToDrive() {
           <component
             :is="VIDEO_TAG"
             ref="videoRef"
+            :src="currentEpisode?.url || ''"
             controls
             autoplay
             playsinline

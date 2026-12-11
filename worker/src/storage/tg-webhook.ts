@@ -89,79 +89,79 @@ export async function handleTgWebhook(req: Request, env: Env) {
   if (!msg)
     return { ok: true }
 
-  if (!isAuthorizedSender(msg, cfg.tgAllowedUserIds, cfg.tgChatId)) {
-    await replyTg(cfg.tgBotToken, msg.chat.id, `未授权账号（你的 ID: ${msg.from?.id || msg.chat.id}），请先在站点设置将此 ID 加入允许列表。`, msg.message_id)
-    return { ok: true, ignored: 'unauthorized' }
-  }
-
-  const userId = cfg.tgOwnerUserId || 1
-  const text = (msg.text || '').trim().replace(/^\/(\w+)@\w+/, '/$1')
-
-  // 1. 媒体/文件消息：存入轻网盘 /TG收集箱
-  const media = msg.document || msg.video || msg.audio || (msg.photo?.length ? msg.photo[msg.photo.length - 1] : null)
-  if (media) {
-    const size = media.file_size || 0
-    if (size > 20 * 1024 * 1024) {
-      await replyTg(cfg.tgBotToken, msg.chat.id, '文件超过 20 MB（TG Bot API 下载上限），请通过网页端上传。', msg.message_id)
-      return { ok: true }
-    }
-    const fileUrl = await tgGetFileUrl(cfg, media.file_id)
-    const fileRes = await fetch(fileUrl)
-    if (!fileRes.ok || !fileRes.body) {
-      await replyTg(cfg.tgBotToken, msg.chat.id, '从 Telegram 拉取文件失败，请重试。', msg.message_id)
-      return { ok: true }
-    }
-    const rawName = msg.document?.file_name
-      || msg.video?.file_name
-      || msg.audio?.file_name
-      || (msg.photo ? `tg-photo-${msg.message_id}.jpg` : `tg-file-${msg.message_id}`)
-    const safeName = sanitizeDriveName(rawName)
-    const rawMime = msg.document?.mime_type
-      || msg.video?.mime_type
-      || msg.audio?.mime_type
-      || (msg.photo ? 'image/jpeg' : 'application/octet-stream')
-    const mime = sanitizeMime(rawMime)
-    const buf = new Uint8Array(await fileRes.arrayBuffer())
-    const folderId = await ensureInboxFolder(env, userId)
-    const { provider } = await resolveTargetProvider(env, buf.byteLength)
-    const key = driveObjectKey(userId)
-    const ref = await storagePut(env, provider, key, buf, { mime, fileName: safeName })
-    const t = now()
-    try {
-      await env.DB.prepare(
-        `INSERT INTO drive_nodes (user_id, parent_id, is_dir, name, size, mime, sha256, r2_key, storage_provider, storage_meta, trashed_at, created_at, updated_at)
-         VALUES (?, ?, 0, ?, ?, ?, '', ?, ?, ?, 0, ?, ?)`,
-      ).bind(userId, folderId, safeName, buf.byteLength, mime, ref.key, ref.provider, ref.meta || '', t, t).run<DriveNodeRow>()
-      await replyTg(cfg.tgBotToken, msg.chat.id, `已存入轻网盘 /${INBOX_FOLDER_NAME}/${safeName}（${ref.provider.toUpperCase()}）`, msg.message_id)
-    }
-    catch (e) {
-      await storageDelete(env, [ref]).catch(() => {})
-      await replyTg(cfg.tgBotToken, msg.chat.id, `保存网盘失败：${e instanceof Error ? e.message : '未知错误'}`, msg.message_id)
-    }
-    return { ok: true }
-  }
-
-  if (!text)
-    return { ok: true }
-
-  if (text === '/start' || text === '/help') {
-    await replyTg(
-      cfg.tgBotToken,
-      msg.chat.id,
-      [
-        'OTools 快捷收集箱指令：',
-        '/note 内容 — 保存为加密便签（直接发文本也会存为便签）',
-        '/todo 内容 — 添加为待办事项',
-        '/short URL — 生成短链接',
-        '发送任意文件/图片（≤20 MB）— 自动存入轻网盘 /TG收集箱',
-      ].join('\n'),
-      msg.message_id,
-    )
-    return { ok: true }
-  }
-
-  // 2. /short <URL>
   try {
+    if (!isAuthorizedSender(msg, cfg.tgAllowedUserIds, cfg.tgChatId)) {
+      await replyTg(cfg.tgBotToken, msg.chat.id, `未授权账号（你的 ID: ${msg.from?.id || msg.chat.id}），请先在站点设置将此 ID 加入允许列表。`, msg.message_id)
+      return { ok: true, ignored: 'unauthorized' }
+    }
+
+    const userId = cfg.tgOwnerUserId || 1
+    const text = (msg.text || '').trim().replace(/^\/(\w+)@\w+/, '/$1')
+
+    // 1. 媒体/文件消息：存入轻网盘 /TG收集箱
+    const media = msg.document || msg.video || msg.audio || (msg.photo?.length ? msg.photo[msg.photo.length - 1] : null)
+    if (media) {
+      const size = media.file_size || 0
+      if (size > 20 * 1024 * 1024) {
+        await replyTg(cfg.tgBotToken, msg.chat.id, '文件超过 20 MB（TG Bot API 下载上限），请通过网页端上传。', msg.message_id)
+        return { ok: true }
+      }
+      const fileUrl = await tgGetFileUrl(cfg, media.file_id)
+      const fileRes = await fetch(fileUrl)
+      if (!fileRes.ok || !fileRes.body) {
+        await replyTg(cfg.tgBotToken, msg.chat.id, '从 Telegram 拉取文件失败，请重试。', msg.message_id)
+        return { ok: true }
+      }
+      const rawName = msg.document?.file_name
+        || msg.video?.file_name
+        || msg.audio?.file_name
+        || (msg.photo ? `tg-photo-${msg.message_id}.jpg` : `tg-file-${msg.message_id}`)
+      const safeName = sanitizeDriveName(rawName)
+      const rawMime = msg.document?.mime_type
+        || msg.video?.mime_type
+        || msg.audio?.mime_type
+        || (msg.photo ? 'image/jpeg' : 'application/octet-stream')
+      const mime = sanitizeMime(rawMime)
+      const buf = new Uint8Array(await fileRes.arrayBuffer())
+      const folderId = await ensureInboxFolder(env, userId)
+      const { provider } = await resolveTargetProvider(env, buf.byteLength)
+      const key = driveObjectKey(userId)
+      const ref = await storagePut(env, provider, key, buf, { mime, fileName: safeName })
+      const t = now()
+      try {
+        await env.DB.prepare(
+          `INSERT INTO drive_nodes (user_id, parent_id, is_dir, name, size, mime, sha256, r2_key, storage_provider, storage_meta, trashed_at, created_at, updated_at)
+           VALUES (?, ?, 0, ?, ?, ?, '', ?, ?, ?, 0, ?, ?)`,
+        ).bind(userId, folderId, safeName, buf.byteLength, mime, ref.key, ref.provider, ref.meta || '', t, t).run<DriveNodeRow>()
+        await replyTg(cfg.tgBotToken, msg.chat.id, `已存入轻网盘 /${INBOX_FOLDER_NAME}/${safeName}（${ref.provider.toUpperCase()}）`, msg.message_id)
+      }
+      catch (e) {
+        await storageDelete(env, [ref]).catch(() => {})
+        await replyTg(cfg.tgBotToken, msg.chat.id, `保存网盘失败：${e instanceof Error ? e.message : '未知错误'}`, msg.message_id)
+      }
+      return { ok: true }
+    }
+
+    if (!text)
+      return { ok: true }
+
+    if (text === '/start' || text === '/help') {
+      await replyTg(
+        cfg.tgBotToken,
+        msg.chat.id,
+        [
+          'OTools 快捷收集箱指令：',
+          '/note 内容 — 保存为加密便签（直接发文本也会存为便签）',
+          '/todo 内容 — 添加为待办事项',
+          '/short URL — 生成短链接',
+          '发送任意文件/图片（≤20 MB）— 自动存入轻网盘 /TG收集箱',
+        ].join('\n'),
+        msg.message_id,
+      )
+      return { ok: true }
+    }
+
+    // 2. /short <URL>
     if (/^\/(?:short|s)\s+/i.test(text)) {
       const rawUrl = text.replace(/^\/(?:short|s)\s+/i, '').trim()
       try {
@@ -208,7 +208,7 @@ export async function handleTgWebhook(req: Request, env: Env) {
     }
   }
   catch (e) {
-    console.error('TG webhook command error:', e)
+    console.error('TG webhook error:', e)
     await replyTg(cfg.tgBotToken, msg.chat.id, `处理失败：${e instanceof Error ? e.message : '内部错误'}`, msg.message_id)
   }
 
@@ -235,6 +235,7 @@ export async function registerTgWebhook(req: Request, env: Env) {
       url: webhookUrl,
       secret_token: cfg.tgWebhookSecret,
       allowed_updates: ['message', 'edited_message', 'channel_post'],
+      drop_pending_updates: true,
     }),
   })
   const json = await res.json().catch(() => null) as { ok?: boolean, description?: string } | null

@@ -837,7 +837,26 @@ function sourceTagLabel(s: string) {
       :class="playerFullscreen ? 'top-0 z-50 flex flex-col justify-between py-4' : ''"
     >
       <!-- 展开的歌词 / 队列 / 音质面板 -->
-      <view v-if="playerExpanded" class="mb-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+      <view
+        v-if="playerExpanded"
+        class="mb-2 border-b border-slate-100 pb-2.5 dark:border-slate-800"
+        :class="playerFullscreen ? 'flex flex-1 flex-col overflow-hidden' : ''"
+      >
+        <!-- 全屏歌曲封面与信息头 -->
+        <view v-if="playerFullscreen" class="mb-3 flex flex-col items-center gap-2 pt-2">
+          <image
+            v-if="currentCover"
+            :src="currentCover"
+            mode="aspectFill"
+            class="h-36 w-36 rounded-2xl bg-slate-200 shadow-lg"
+          />
+          <view v-else class="h-36 w-36 flex items-center justify-center rounded-2xl bg-emerald-100 text-4xl text-emerald-600 shadow-lg dark:bg-emerald-950">
+            ♪
+          </view>
+          <text class="max-w-full truncate text-base font-bold">{{ currentSong.name }}</text>
+          <text class="max-w-full truncate text-xs text-slate-400">{{ currentSong.singer }}</text>
+        </view>
+
         <view class="mb-2 flex items-center justify-between">
           <view class="flex items-center gap-2">
             <view
@@ -880,7 +899,7 @@ function sourceTagLabel(s: string) {
           v-if="drawerTab === 'lyric'"
           scroll-y
           class="rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60"
-          :class="playerFullscreen ? 'h-[58vh]' : 'h-44'"
+          :class="playerFullscreen ? 'flex-1 min-h-0' : 'h-44'"
         >
           <view v-if="!displayLrcLines.length" class="py-12 text-xs text-slate-400">
             暂无同步歌词
@@ -903,7 +922,7 @@ function sourceTagLabel(s: string) {
           v-else
           scroll-y
           class="rounded-xl bg-slate-50 p-2 dark:bg-slate-950/60"
-          :class="playerFullscreen ? 'h-[58vh]' : 'h-44'"
+          :class="playerFullscreen ? 'flex-1 min-h-0' : 'h-44'"
         >
           <view
             v-for="(qSong, qIdx) in playQueue"

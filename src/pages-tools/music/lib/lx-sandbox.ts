@@ -7,7 +7,8 @@ export interface LxInitInfo {
 
 /**
  * 在隔离 Web Worker 沙箱中执行 LX Music 自定义音源脚本：
- * - 主线程零 eval，所有 lx.request(...) 请求通过 Worker 代理转发以解决 CORS 与安全限制
+ * - 主线程零 eval，脚本直接内联到 Blob Worker 顶层执行（不触发 CSP 'unsafe-eval' 限制）
+ * - 所有 lx.request(...) 请求通过 Worker 代理转发以解决 CORS 与安全限制
  */
 export function resolveMusicUrlInSandbox(
   script: string,
@@ -21,7 +22,8 @@ export function resolveMusicUrlInSandbox(
       return
     }
 
-    const workerCode = `
+    const plainSong = JSON.parse(JSON.stringify(song))
+    const prelude = `
       const EVENT_NAMES = { inited: 'inited', request: 'request', updateAlert: 'updateAlert' };
       let requestHandler = null;
       const pendingHttp = new Map();
@@ -61,8 +63,6 @@ export function resolveMusicUrlInSandbox(
         }
         if (msg.type === 'run') {
           try {
-            const fn = new Function(msg.script);
-            fn();
             if (!requestHandler) throw new Error('音源未注册 request 监听器');
             const url = await requestHandler({
               source: msg.song.source || 'kw',
@@ -77,6 +77,8 @@ export function resolveMusicUrlInSandbox(
       };
     `
 
+    const safeScript = String(script || '')
+    const workerCode = `${prelude}\n;try {\n${safeScript}\n} catch (err) {\n  self.postMessage({ type: 'error', message: err?.message || String(err) });\n}\n`
     const blob = new Blob([workerCode], { type: 'application/javascript' })
     const workerUrl = URL.createObjectURL(blob)
     const worker = new Worker(workerUrl)
@@ -140,7 +142,6 @@ export function resolveMusicUrlInSandbox(
       reject(new Error(err.message || '音源沙箱异常'))
     }
 
-    const plainSong = JSON.parse(JSON.stringify(song))
-    worker.postMessage({ type: 'run', script: String(script), song: plainSong, quality })
+    worker.postMessage({ type: 'run', song: plainSong, quality })
   })
 }

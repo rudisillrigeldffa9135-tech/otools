@@ -31,7 +31,7 @@ export function buildCsp(scriptHashes: string[]) {
     // 便签 Markdown 可以引用外部图片
     `img-src 'self' data: blob: https:`,
     `font-src 'self' data:`,
-    `media-src 'self' data: blob:`,
+    `media-src 'self' data: blob: https:`,
     // 接口与 WebShell 的 WebSocket 都在本站
     `connect-src 'self'`,
     `worker-src 'self' blob:`,
