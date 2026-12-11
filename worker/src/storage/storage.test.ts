@@ -10,6 +10,12 @@ const baseCfg: StorageConfig = {
   routingMode: 'auto',
   autoThresholdBytes: 20 * 1024 * 1024,
   autoTgThresholdBytes: 100 * 1024 * 1024,
+  userRoutingMode: 'tg',
+  driveQuotaBytes: 50 * 1024 * 1024 * 1024,
+  filesQuotaBytes: 5 * 1024 * 1024 * 1024,
+  filesMaxCount: 200,
+  imagesQuotaBytes: 5 * 1024 * 1024 * 1024,
+  imagesMaxCount: 2000,
   hfEnabled: true,
   hfRepo: 'datasets/alice/otools-drive',
   hfToken: 'hf_test_token_123456',
@@ -17,6 +23,20 @@ const baseCfg: StorageConfig = {
   tgBotToken: '123456:ABC-DEF',
   tgChatId: '-1001234567890',
   tgChunkSize: 18 * 1024 * 1024,
+  backupEnabled: false,
+  backupIntervalHours: 24,
+  tgNotifyEnabled: false,
+  tgWebhookEnabled: false,
+  tgWebhookSecret: '',
+  tgOwnerUserId: 1,
+  tgAllowedUserIds: '',
+  r2ColdMigrateThresholdPct: 0,
+  r2ColdMigrateDays: 30,
+  r2ColdMigrateTarget: 'hf',
+  hfAiEnabled: false,
+  hfAiModel: 'Qwen/Qwen2.5-7B-Instruct',
+  hfSpaceUrl: '',
+  hfSpaceSecret: '',
 }
 
 describe('multi-storage helpers', () => {
@@ -48,6 +68,10 @@ describe('multi-storage helpers', () => {
     expect(pickProviderFromConfig(envWithR2, baseCfg, 150 * 1024 * 1024)).toBe('tg')
     expect(pickProviderFromConfig(envWithR2, baseCfg, 5 * 1024 * 1024, 'hf')).toBe('hf')
     expect(pickProviderFromConfig(envWithoutR2, baseCfg, 5 * 1024 * 1024)).toBe('hf')
+    // 非管理员默认走 userRoutingMode（tg）
+    expect(pickProviderFromConfig(envWithR2, baseCfg, 5 * 1024 * 1024, null, baseCfg.userRoutingMode)).toBe('tg')
+    // 若 tg 未启用，自动降级到可用后端
+    expect(pickProviderFromConfig(envWithR2, { ...baseCfg, tgEnabled: false }, 5 * 1024 * 1024, null, 'tg')).toBe('hf')
   })
 
   it('selects exact Telegram chunks and byte slices for HTTP Range requests', () => {

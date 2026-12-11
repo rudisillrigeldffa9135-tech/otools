@@ -7,7 +7,7 @@ import { ApiError, isUniqueViolation, now, pbkdf2Iterations, readJson, str } fro
 import { normalizeCode, randomPasteCode } from './paste'
 import { assertNotLimited, clientKey, recordFailure } from './ratelimit'
 import { getStorageConfig } from './storage/config'
-import { assertAnyStorageAvailable, isProviderAvailable, resolveTargetProvider, storageDelete, storageGet, storagePut } from './storage/router'
+import { assertAnyStorageAvailable, isProviderAvailable, resolveTargetProviderForUser, storageDelete, storageGet, storagePut } from './storage/router'
 import { saveStorageChunks, tgSendChunk } from './storage/tg'
 
 /**
@@ -118,12 +118,15 @@ export function toNodeDto(row: DriveNodeRow) {
 }
 
 export async function getQuotaInfo(env: Env, userId: number) {
-  const row = await env.DB.prepare(
-    'SELECT COALESCE(SUM(size), 0) AS used, COUNT(*) AS count FROM drive_nodes WHERE user_id = ? AND is_dir = 0',
-  ).bind(userId).first<{ used: number, count: number }>()
+  const [row, cfg] = await Promise.all([
+    env.DB.prepare(
+      'SELECT COALESCE(SUM(size), 0) AS used, COUNT(*) AS count FROM drive_nodes WHERE user_id = ? AND is_dir = 0',
+    ).bind(userId).first<{ used: number, count: number }>(),
+    getStorageConfig(env),
+  ])
   return {
     used: row?.used ?? 0,
-    total: driveQuotaLimit(env),
+    total: cfg.driveQuotaBytes,
     count: row?.count ?? 0,
   }
 }
@@ -132,7 +135,7 @@ export async function checkQuota(env: Env, userId: number, addBytes: number) {
   if (addBytes <= 0)
     return
   const quota = await getQuotaInfo(env, userId)
-  if (quota.used + addBytes > quota.total)
+  if (quota.total > 0 && quota.used + addBytes > quota.total)
     throw new ApiError(400, '网盘空间不足，请先清理文件或回收站')
 }
 
@@ -685,7 +688,7 @@ export async function uploadFile(req: Request, env: Env) {
       throw new ApiError(413, `单次上传最大 ${MAX_DIRECT_UPLOAD_SIZE / 1024 / 1024} MB，请使用分片上传`)
     await ensureParentDir(env, user.id, parentId)
     await checkQuota(env, user.id, size)
-    const { provider } = await resolveTargetProvider(env, size, preferredProvider || null)
+    const { provider } = await resolveTargetProviderForUser(env, user, size, preferredProvider || null)
     const key = driveObjectKey(user.id)
     ref = await storagePut(env, provider, key, file.stream() as ReadableStream<Uint8Array>, { mime })
   }
@@ -706,7 +709,7 @@ export async function uploadFile(req: Request, env: Env) {
     mime = sanitizeMime(contentType)
     await ensureParentDir(env, user.id, parentId)
     await checkQuota(env, user.id, size)
-    const { provider } = await resolveTargetProvider(env, size, preferredProvider || null)
+    const { provider } = await resolveTargetProviderForUser(env, user, size, preferredProvider || null)
     const key = driveObjectKey(user.id)
     ref = await storagePut(env, provider, key, req.body as ReadableStream<Uint8Array>, { mime })
   }
@@ -743,7 +746,7 @@ export async function multipartInit(req: Request, env: Env) {
   await ensureParentDir(env, user.id, parentId)
   await checkQuota(env, user.id, size)
 
-  const { provider, cfg } = await resolveTargetProvider(env, size, preferred || null)
+  const { provider, cfg } = await resolveTargetProviderForUser(env, user, size, preferred || null)
   const key = driveObjectKey(user.id)
 
   if (provider === 'tg') {

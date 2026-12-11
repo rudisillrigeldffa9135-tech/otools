@@ -22,6 +22,12 @@ export async function updateAdminStorage(req: Request, env: Env) {
   const body = await readJson(req)
   await saveStorageConfig(env, {
     routingMode: body.routingMode as StorageRoutingMode | undefined,
+    userRoutingMode: body.userRoutingMode as StorageRoutingMode | undefined,
+    driveQuotaBytes: body.driveQuotaBytes !== undefined ? Number(body.driveQuotaBytes) : undefined,
+    filesQuotaBytes: body.filesQuotaBytes !== undefined ? Number(body.filesQuotaBytes) : undefined,
+    filesMaxCount: body.filesMaxCount !== undefined ? Number(body.filesMaxCount) : undefined,
+    imagesQuotaBytes: body.imagesQuotaBytes !== undefined ? Number(body.imagesQuotaBytes) : undefined,
+    imagesMaxCount: body.imagesMaxCount !== undefined ? Number(body.imagesMaxCount) : undefined,
     autoThresholdBytes: body.autoThresholdBytes !== undefined ? Number(body.autoThresholdBytes) : undefined,
     autoTgThresholdBytes: body.autoTgThresholdBytes !== undefined ? Number(body.autoTgThresholdBytes) : undefined,
     hfEnabled: body.hfEnabled !== undefined ? Boolean(body.hfEnabled) : undefined,

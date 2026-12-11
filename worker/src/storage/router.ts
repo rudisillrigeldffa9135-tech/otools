@@ -1,5 +1,5 @@
-import type { Env } from '../lib'
-import type { StorageConfig, StorageObjectRef, StorageProbeResult, StorageProviderId, StorageReadResult } from './types'
+import type { Env, SessionUser } from '../lib'
+import type { StorageConfig, StorageObjectRef, StorageProbeResult, StorageProviderId, StorageReadResult, StorageRoutingMode } from './types'
 import { ApiError } from '../lib'
 import { getStorageConfig } from './config'
 import { hfDelete, hfGet, hfPut, probeHf } from './hf'
@@ -28,6 +28,7 @@ export function pickProviderFromConfig(
   cfg: StorageConfig,
   size: number,
   preferred?: string | null,
+  modeOverride?: StorageRoutingMode,
 ): StorageProviderId {
   if (preferred === 'r2' || preferred === 'hf' || preferred === 'tg') {
     if (!isProviderAvailable(env, cfg, preferred))
@@ -35,18 +36,19 @@ export function pickProviderFromConfig(
     return preferred
   }
 
+  const mode = modeOverride || cfg.routingMode
   const order: StorageProviderId[] = []
-  if (cfg.routingMode === 'auto') {
+  if (mode === 'auto') {
     if (cfg.autoTgThresholdBytes > 0 && size >= cfg.autoTgThresholdBytes && isProviderAvailable(env, cfg, 'tg'))
       order.push('tg')
     if (size >= cfg.autoThresholdBytes && isProviderAvailable(env, cfg, 'hf'))
       order.push('hf')
     order.push('r2', 'hf', 'tg')
   }
-  else if (cfg.routingMode === 'hf') {
+  else if (mode === 'hf') {
     order.push('hf', 'r2', 'tg')
   }
-  else if (cfg.routingMode === 'tg') {
+  else if (mode === 'tg') {
     order.push('tg', 'hf', 'r2')
   }
   else {
@@ -63,6 +65,18 @@ export function pickProviderFromConfig(
 export async function resolveTargetProvider(env: Env, size: number, preferred?: string | null): Promise<{ provider: StorageProviderId, cfg: StorageConfig }> {
   const cfg = await assertAnyStorageAvailable(env)
   return { provider: pickProviderFromConfig(env, cfg, size, preferred), cfg }
+}
+
+/** 根据用户角色选择默认存储后端：非管理员默认走 userRoutingMode（默认为 tg） */
+export async function resolveTargetProviderForUser(
+  env: Env,
+  user: Pick<SessionUser, 'role'>,
+  size: number,
+  preferred?: string | null,
+): Promise<{ provider: StorageProviderId, cfg: StorageConfig }> {
+  const cfg = await assertAnyStorageAvailable(env)
+  const mode = user.role === 'admin' ? cfg.routingMode : cfg.userRoutingMode
+  return { provider: pickProviderFromConfig(env, cfg, size, preferred, mode), cfg }
 }
 
 export async function storagePut(

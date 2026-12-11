@@ -1,9 +1,13 @@
 import type { Env, SessionUser } from './lib'
+import type { StorageObjectRef, StorageProviderId } from './storage/types'
 import { optionalUser, requireUser } from './auth'
 import { fromBase64 } from './crypto'
+import { parseHttpRange } from './drive'
 import { ApiError, isUniqueViolation, now } from './lib'
 import { CODE_CHARS, CODE_LENGTH, normalizeCode, randomPasteCode } from './paste'
 import { assertNotLimited, clientKey, recordFailure } from './ratelimit'
+import { getStorageConfig } from './storage/config'
+import { assertAnyStorageAvailable, resolveTargetProviderForUser, storageDelete, storageGet, storagePut } from './storage/router'
 
 /**
  * 文件快传：文件存 R2，元数据存 D1。
@@ -17,6 +21,8 @@ interface FileRow {
   user_id: number
   code: string
   r2_key: string
+  storage_provider?: StorageProviderId
+  storage_meta?: string
   name: string
   size: number
   mime: string
@@ -53,21 +59,12 @@ function isExpired(row: Pick<FileRow, 'expires_at'>, t = now()) {
 }
 export const MAX_FILE_SIZE = 100 * 1024 * 1024
 export const MAX_FORM_FILE_SIZE = 50 * 1024 * 1024
-/** 每个用户同时保留的文件数与总大小 */
-const MAX_FILES_PER_USER = 50
-const MAX_BYTES_PER_USER = 1024 * 1024 * 1024
 /** 阅后即焚的文件被下载后，再保留几分钟用于完成本次下载，之后由定时任务删除 */
 const BURN_GRACE = 5 * 60
 const DOWNLOAD_TOKEN_TTL = 10 * 60
 const PICKUP_WINDOW = 10 * 60
 
 export { CODE_CHARS, CODE_LENGTH }
-
-function bucket(env: Env) {
-  if (!env.FILES)
-    throw new ApiError(503, '服务器尚未开通 R2 存储，文件快传暂不可用，请联系管理员')
-  return env.FILES
-}
 
 function toSummary(row: FileRow) {
   return {
@@ -143,14 +140,14 @@ export async function verifyDownload(env: Env, code: string, token: string, t = 
 
 /* ---------------- 上传 ---------------- */
 
-async function insertRow(env: Env, user: SessionUser, meta: { key: string, name: string, size: number, mime: string, burn: boolean, ttl: number }) {
+async function insertRow(env: Env, user: SessionUser, meta: { key: string, storageProvider: StorageProviderId, storageMeta: string, name: string, size: number, mime: string, burn: boolean, ttl: number }) {
   const t = now()
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       return await env.DB.prepare(
-        `INSERT INTO files (user_id, code, r2_key, name, size, mime, burn_after_read, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-      ).bind(user.id, randomPasteCode(), meta.key, meta.name, meta.size, meta.mime, meta.burn ? 1 : 0, meta.ttl ? t + meta.ttl : 0, t).first<FileRow>()
+        `INSERT INTO files (user_id, code, r2_key, storage_provider, storage_meta, name, size, mime, burn_after_read, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      ).bind(user.id, randomPasteCode(), meta.key, meta.storageProvider, meta.storageMeta, meta.name, meta.size, meta.mime, meta.burn ? 1 : 0, meta.ttl ? t + meta.ttl : 0, t).first<FileRow>()
     }
     catch (e) {
       if (!isUniqueViolation(e))
@@ -161,13 +158,16 @@ async function insertRow(env: Env, user: SessionUser, meta: { key: string, name:
 }
 
 async function checkQuota(env: Env, userId: number, size: number) {
-  const usage = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files WHERE user_id = ? AND (expires_at = 0 OR expires_at > ?) AND burned = 0')
-    .bind(userId, now())
-    .first<{ n: number, bytes: number }>()
-  if ((usage?.n ?? 0) >= MAX_FILES_PER_USER)
-    throw new ApiError(400, `最多同时保留 ${MAX_FILES_PER_USER} 个文件，请先删除一些`)
-  if ((usage?.bytes ?? 0) + size > MAX_BYTES_PER_USER)
-    throw new ApiError(400, '存储空间不足：每人最多同时保留 1 GB，请先删除一些文件')
+  const [usage, cfg] = await Promise.all([
+    env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files WHERE user_id = ? AND (expires_at = 0 OR expires_at > ?) AND burned = 0')
+      .bind(userId, now())
+      .first<{ n: number, bytes: number }>(),
+    getStorageConfig(env),
+  ])
+  if (cfg.filesMaxCount > 0 && (usage?.n ?? 0) >= cfg.filesMaxCount)
+    throw new ApiError(400, `最多同时保留 ${cfg.filesMaxCount} 个文件，请先删除一些`)
+  if (cfg.filesQuotaBytes > 0 && (usage?.bytes ?? 0) + size > cfg.filesQuotaBytes)
+    throw new ApiError(400, '存储空间不足，请先删除一些文件')
 }
 
 function parseOptions(get: (k: string) => string | null) {
@@ -190,12 +190,12 @@ function sanitizeMime(mime: string | null | undefined) {
  */
 export async function uploadFile(req: Request, env: Env) {
   const user = await requireUser(req, env)
-  const r2 = bucket(env)
+  await assertAnyStorageAvailable(env)
   const url = new URL(req.url)
   const contentType = req.headers.get('Content-Type') || ''
 
   // 对象前缀取决于有效期，解析参数后再生成
-  let key = ''
+  let ref: StorageObjectRef
   let meta: { name: string, size: number, mime: string, ttl: number, burn: boolean }
   if (contentType.startsWith('multipart/form-data')) {
     const declared = Number(req.headers.get('Content-Length') || 0)
@@ -212,8 +212,9 @@ export async function uploadFile(req: Request, env: Env) {
     if (!meta.size)
       throw new ApiError(400, '不能上传空文件')
     await checkQuota(env, user.id, meta.size)
-    key = objectKey(user.id, meta.ttl)
-    await r2.put(key, file.stream(), { httpMetadata: { contentType: meta.mime } })
+    const { provider } = await resolveTargetProviderForUser(env, user, meta.size)
+    const key = objectKey(user.id, meta.ttl)
+    ref = await storagePut(env, provider, key, file.stream() as ReadableStream<Uint8Array>, { mime: meta.mime })
   }
   else {
     const size = Number(req.headers.get('Content-Length'))
@@ -231,18 +232,18 @@ export async function uploadFile(req: Request, env: Env) {
     catch {}
     meta = { name: sanitizeName(name), size, mime: sanitizeMime(contentType), ...opts }
     await checkQuota(env, user.id, size)
-    // 流式写入，不占用 Worker 内存
-    key = objectKey(user.id, meta.ttl)
-    await r2.put(key, req.body, { httpMetadata: { contentType: meta.mime } })
+    const { provider } = await resolveTargetProviderForUser(env, user, size)
+    const key = objectKey(user.id, meta.ttl)
+    ref = await storagePut(env, provider, key, req.body as ReadableStream<Uint8Array>, { mime: meta.mime })
   }
 
   try {
-    const row = await insertRow(env, user, { key, ...meta })
+    const row = await insertRow(env, user, { key: ref.key, storageProvider: ref.provider, storageMeta: ref.meta || '', ...meta })
     return toSummary(row!)
   }
   catch (e) {
     // 记录写入失败时不要留下孤儿对象
-    await r2.delete(key).catch(() => {})
+    await storageDelete(env, [ref]).catch(() => {})
     throw e
   }
 }
@@ -257,12 +258,13 @@ export async function listFiles(req: Request, env: Env) {
   return results.map(toSummary)
 }
 
-async function removeRows(env: Env, rows: Pick<FileRow, 'id' | 'r2_key'>[]) {
+async function removeRows(env: Env, rows: Pick<FileRow, 'id' | 'r2_key' | 'storage_provider' | 'storage_meta'>[]) {
   if (!rows.length)
     return
-  // R2 一次最多删除 1000 个对象
-  for (let i = 0; i < rows.length; i += 1000)
-    await env.FILES?.delete(rows.slice(i, i + 1000).map(r => r.r2_key))
+  await storageDelete(
+    env,
+    rows.map(r => ({ provider: r.storage_provider || 'r2', key: r.r2_key, meta: r.storage_meta || '' })),
+  )
   const ids = rows.map(r => r.id)
   for (let i = 0; i < ids.length; i += 90) {
     const chunk = ids.slice(i, i + 90)
@@ -281,7 +283,7 @@ export async function deleteFile(req: Request, env: Env, params: Record<string, 
 
 /** 删除用户时一并清理其文件 */
 export async function deleteUserFiles(env: Env, userId: number) {
-  const { results } = await env.DB.prepare('SELECT id, r2_key FROM files WHERE user_id = ?').bind(userId).all<FileRow>()
+  const { results } = await env.DB.prepare('SELECT id, r2_key, storage_provider, storage_meta FROM files WHERE user_id = ?').bind(userId).all<FileRow>()
   await removeRows(env, results)
 }
 
@@ -292,7 +294,7 @@ export async function deleteUserFiles(env: Env, userId: number) {
 export async function cleanupExpiredFiles(env: Env) {
   let total = 0
   for (let round = 0; round < 10; round++) {
-    const { results } = await env.DB.prepare('SELECT id, r2_key FROM files WHERE expires_at > 0 AND expires_at <= ? LIMIT 500').bind(now()).all<FileRow>()
+    const { results } = await env.DB.prepare('SELECT id, r2_key, storage_provider, storage_meta FROM files WHERE expires_at > 0 AND expires_at <= ? LIMIT 500').bind(now()).all<FileRow>()
     if (!results.length)
       break
     await removeRows(env, results)
@@ -344,7 +346,6 @@ export async function downloadFile(req: Request, env: Env, params: Record<string
 
 /** 下载：校验签名；阅后即焚的文件被他人下载时原子地标记为已销毁，只有第一个请求能拿到 */
 async function serveDownload(req: Request, env: Env, params: Record<string, string>) {
-  const r2 = bucket(env)
   const code = normalizeCode(params.code)
   const auth = await verifyDownload(env, code, new URL(req.url).searchParams.get('t') || '')
   if (!auth)
@@ -365,8 +366,13 @@ async function serveDownload(req: Request, env: Env, params: Record<string, stri
   }
 
   // 阅后即焚只允许一次完整下载，不支持断点续传
-  const ranged = !row.burn_after_read && req.headers.has('Range')
-  const object = await r2.get(row.r2_key, ranged ? { range: req.headers } : undefined)
+  const rangeHeader = req.headers.get('Range')
+  const parsedRange = !row.burn_after_read ? parseHttpRange(rangeHeader, row.size) : null
+  const object = await storageGet(
+    env,
+    { provider: row.storage_provider || 'r2', key: row.r2_key, meta: row.storage_meta || '' },
+    parsedRange || undefined,
+  )
   if (!object)
     throw new ApiError(404, '文件已被删除')
   const headers = new Headers({
@@ -377,12 +383,11 @@ async function serveDownload(req: Request, env: Env, params: Record<string, stri
     'X-Content-Type-Options': 'nosniff',
     'Accept-Ranges': row.burn_after_read ? 'none' : 'bytes',
   })
-  const range = (object as R2ObjectBody & { range?: { offset?: number, length?: number } }).range
-  if (ranged && range && range.offset !== undefined && range.length !== undefined) {
-    headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`)
-    headers.set('Content-Length', String(range.length))
+  if (parsedRange) {
+    headers.set('Content-Range', `bytes ${parsedRange.offset}-${parsedRange.offset + parsedRange.length - 1}/${row.size}`)
+    headers.set('Content-Length', String(parsedRange.length))
     return new Response(object.body, { status: 206, headers })
   }
-  headers.set('Content-Length', String(object.size))
+  headers.set('Content-Length', String(object.size || row.size))
   return new Response(object.body, { headers })
 }

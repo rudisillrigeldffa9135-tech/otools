@@ -662,7 +662,7 @@ onUnload(cleanup)
       <!-- 我的文件 -->
       <ot-panel :title="`我的文件 · ${list.length}`">
         <template #extra>
-          <text class="text-12px text-muted">{{ formatBytes(usage) }} / 1 GB</text>
+          <text class="text-12px text-muted">已用 {{ formatBytes(usage) }}（{{ list.length }} 个）</text>
           <view class="i-carbon-renew cursor-pointer text-17px text-muted" :class="{ 'animate-spin': listLoading }" @click="loadList" />
         </template>
         <view class="ot-fd__quota">
@@ -671,7 +671,7 @@ onUnload(cleanup)
         <view v-if="!list.length" class="py-6 text-center text-13px text-muted">
           {{ listLoading ? '加载中…' : '还没有上传文件' }}
         </view>
-        <view v-for="f in list" :key="f.code" class="ot-fd__item">
+        <view v-for="f in list" :key="f.code" class="ot-fd__item py-2.5 sm:py-3">
           <view class="flex items-start gap-2">
             <view :class="iconOf(f.name, f.mime)" class="mt-0.5 shrink-0 text-22px text-[#14b8a6]" />
             <view class="min-w-0 flex-1">

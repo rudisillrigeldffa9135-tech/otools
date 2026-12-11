@@ -28,6 +28,14 @@ export interface StorageChunkRecord {
 
 export interface StorageConfig {
   routingMode: StorageRoutingMode
+  /** 普通用户（非管理员）所有存储工具默认写入策略，默认 'tg' */
+  userRoutingMode: StorageRoutingMode
+  /** 各工具每用户存储上限（0 表示不限制） */
+  driveQuotaBytes: number
+  filesQuotaBytes: number
+  filesMaxCount: number
+  imagesQuotaBytes: number
+  imagesMaxCount: number
   /** auto 模式下超过该阈值（字节）自动路由到 HF（若可用），默认 20 MB */
   autoThresholdBytes: number
   /** 超大文件阈值（字节），auto 模式下超过该值且 TG 可用时路由到 TG，0 表示不自动转 TG */

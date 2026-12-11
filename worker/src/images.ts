@@ -1,8 +1,11 @@
 import type { Env, SessionUser } from './lib'
+import type { StorageProviderId } from './storage/types'
 import { requireUser } from './auth'
 import { isValidTtl, sanitizeName, SHORT_TTL_LIMIT } from './files'
 import { ApiError, isUniqueViolation, now, readJson, str } from './lib'
 import { normalizeCode, randomPasteCode } from './paste'
+import { getStorageConfig } from './storage/config'
+import { assertAnyStorageAvailable, resolveTargetProviderForUser, storageDelete, storageGet, storagePut } from './storage/router'
 
 /**
  * 图床：图片本体存放在 R2，元数据存放在 D1。
@@ -17,6 +20,8 @@ export interface ImageRow {
   user_id: number
   code: string
   r2_key: string
+  storage_provider?: StorageProviderId
+  storage_meta?: string
   name: string
   ext: string
   mime: string
@@ -114,12 +119,6 @@ export function parseImageSlug(slug: string) {
   }
 }
 
-function bucket(env: Env) {
-  if (!env.FILES)
-    throw new ApiError(503, '服务器尚未开通 R2 存储，图床暂不可用，请联系管理员')
-  return env.FILES
-}
-
 function toSummary(row: ImageRow, deduplicated = false) {
   return {
     code: row.code,
@@ -166,29 +165,34 @@ async function getUsage(env: Env, userId: number) {
 }
 
 async function checkQuota(env: Env, userId: number, size: number) {
-  const usage = await getUsage(env, userId)
-  if (usage.count >= MAX_IMAGES_PER_USER)
-    throw new ApiError(400, `最多同时保留 ${MAX_IMAGES_PER_USER} 张图片，请先删除一些`)
-  if (usage.bytes + size > MAX_BYTES_PER_USER)
-    throw new ApiError(400, '图床空间不足：每人最多同时保留 1 GB，请先删除一些图片')
+  const [usage, cfg] = await Promise.all([
+    getUsage(env, userId),
+    getStorageConfig(env),
+  ])
+  if (cfg.imagesMaxCount > 0 && usage.count >= cfg.imagesMaxCount)
+    throw new ApiError(400, `最多同时保留 ${cfg.imagesMaxCount} 张图片，请先删除一些`)
+  if (cfg.imagesQuotaBytes > 0 && usage.bytes + size > cfg.imagesQuotaBytes)
+    throw new ApiError(400, '图床空间不足，请先删除一些图片')
 }
 
 async function insertRow(
   env: Env,
   user: SessionUser,
-  meta: { key: string, name: string, ext: string, mime: string, size: number, width: number, height: number, sha256: string, ttl: number },
+  meta: { key: string, storageProvider: StorageProviderId, storageMeta: string, name: string, ext: string, mime: string, size: number, width: number, height: number, sha256: string, ttl: number },
 ) {
   const t = now()
   const expiresAt = meta.ttl ? t + meta.ttl : 0
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       return await env.DB.prepare(
-        `INSERT INTO images (user_id, code, r2_key, name, ext, mime, size, width, height, sha256, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+        `INSERT INTO images (user_id, code, r2_key, storage_provider, storage_meta, name, ext, mime, size, width, height, sha256, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       ).bind(
         user.id,
         randomPasteCode(),
         meta.key,
+        meta.storageProvider,
+        meta.storageMeta,
         meta.name,
         meta.ext,
         meta.mime,
@@ -212,7 +216,7 @@ async function insertRow(
 
 export async function uploadImage(req: Request, env: Env) {
   const user = await requireUser(req, env)
-  const r2 = bucket(env)
+  await assertAnyStorageAvailable(env)
   const url = new URL(req.url)
   const contentType = req.headers.get('Content-Type') || ''
 
@@ -275,12 +279,15 @@ export async function uploadImage(req: Request, env: Env) {
   await checkQuota(env, user.id, bytes.length)
 
   const name = sanitizeName(rawName)
+  const { provider } = await resolveTargetProviderForUser(env, user, bytes.length)
   const key = imageObjectKey(user.id, ttl, detected.ext)
-  await r2.put(key, bytes, { httpMetadata: { contentType: detected.mime } })
+  const ref = await storagePut(env, provider, key, bytes, { mime: detected.mime })
 
   try {
     const row = await insertRow(env, user, {
-      key,
+      key: ref.key,
+      storageProvider: ref.provider,
+      storageMeta: ref.meta || '',
       name,
       ext: detected.ext,
       mime: detected.mime,
@@ -293,7 +300,7 @@ export async function uploadImage(req: Request, env: Env) {
     return toSummary(row!)
   }
   catch (e) {
-    await r2.delete(key).catch(() => {})
+    await storageDelete(env, [ref]).catch(() => {})
     throw e
   }
 }
@@ -332,14 +339,17 @@ export async function listImages(req: Request, env: Env) {
     rows = res.results
   }
 
-  const usage = await getUsage(env, user.id)
+  const [usage, cfg] = await Promise.all([
+    getUsage(env, user.id),
+    getStorageConfig(env),
+  ])
   return {
     items: rows.map(r => toSummary(r)),
     total,
     usedCount: usage.count,
     usedBytes: usage.bytes,
-    maxCount: MAX_IMAGES_PER_USER,
-    maxBytes: MAX_BYTES_PER_USER,
+    maxCount: cfg.imagesMaxCount,
+    maxBytes: cfg.imagesQuotaBytes,
   }
 }
 
@@ -387,11 +397,13 @@ export async function updateImage(req: Request, env: Env, params: Record<string,
   return toSummary(updated!)
 }
 
-async function removeRows(env: Env, rows: Pick<ImageRow, 'id' | 'r2_key'>[]) {
+async function removeRows(env: Env, rows: Pick<ImageRow, 'id' | 'r2_key' | 'storage_provider' | 'storage_meta'>[]) {
   if (!rows.length)
     return
-  for (let i = 0; i < rows.length; i += 1000)
-    await env.FILES?.delete(rows.slice(i, i + 1000).map(r => r.r2_key)).catch(() => {})
+  await storageDelete(
+    env,
+    rows.map(r => ({ provider: r.storage_provider || 'r2', key: r.r2_key, meta: r.storage_meta || '' })),
+  )
   const ids = rows.map(r => r.id)
   for (let i = 0; i < ids.length; i += 90) {
     const chunk = ids.slice(i, i + 90)
@@ -413,7 +425,7 @@ export async function deleteImage(req: Request, env: Env, params: Record<string,
 
 export async function serveImage(req: Request, env: Env, ctx: ExecutionContext, slug: string) {
   const parsed = parseImageSlug(slug)
-  if (!parsed || !env.FILES)
+  if (!parsed)
     return new Response('Not Found', { status: 404 })
 
   const row = await env.DB.prepare('SELECT * FROM images WHERE code = ?').bind(parsed.code).first<ImageRow>()
@@ -437,7 +449,11 @@ export async function serveImage(req: Request, env: Env, ctx: ExecutionContext, 
     })
   }
 
-  const obj = await env.FILES.get(row.r2_key)
+  const obj = await storageGet(env, {
+    provider: row.storage_provider || 'r2',
+    key: row.r2_key,
+    meta: row.storage_meta || '',
+  })
   if (!obj)
     return new Response('Not Found', { status: 404 })
 
@@ -466,8 +482,8 @@ export async function serveImage(req: Request, env: Env, ctx: ExecutionContext, 
 
 export async function cleanupExpiredImages(env: Env) {
   const { results } = await env.DB.prepare(
-    'SELECT id, r2_key FROM images WHERE expires_at > 0 AND expires_at <= ? LIMIT 500',
-  ).bind(now()).all<Pick<ImageRow, 'id' | 'r2_key'>>()
+    'SELECT id, r2_key, storage_provider, storage_meta FROM images WHERE expires_at > 0 AND expires_at <= ? LIMIT 500',
+  ).bind(now()).all<Pick<ImageRow, 'id' | 'r2_key' | 'storage_provider' | 'storage_meta'>>()
   await removeRows(env, results)
   return results.length
 }

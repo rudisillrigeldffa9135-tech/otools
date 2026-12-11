@@ -21,6 +21,12 @@ export type StorageRoutingMode = 'r2' | 'hf' | 'tg' | 'auto'
 export interface IStorageOverview {
   config: {
     routingMode: StorageRoutingMode
+    userRoutingMode: StorageRoutingMode
+    driveQuotaBytes: number
+    filesQuotaBytes: number
+    filesMaxCount: number
+    imagesQuotaBytes: number
+    imagesMaxCount: number
     autoThresholdBytes: number
     autoTgThresholdBytes: number
     hfEnabled: boolean
@@ -117,6 +123,12 @@ export function getAdminStorage() {
 
 export function updateAdminStorage(data: {
   routingMode?: StorageRoutingMode
+  userRoutingMode?: StorageRoutingMode
+  driveQuotaBytes?: number
+  filesQuotaBytes?: number
+  filesMaxCount?: number
+  imagesQuotaBytes?: number
+  imagesMaxCount?: number
   autoThresholdBytes?: number
   autoTgThresholdBytes?: number
   hfEnabled?: boolean

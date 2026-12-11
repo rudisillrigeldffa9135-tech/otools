@@ -525,39 +525,73 @@ function openShare(node: IDriveNode | null) {
   shareTarget.value = node
   shareOpen.value = true
 }
+
+function openNodeActions(node: IDriveNode) {
+  if (trashedMode.value) {
+    uni.showActionSheet({
+      itemList: ['还原', '彻底删除'],
+      success: ({ tapIndex }) => {
+        if (tapIndex === 0)
+          restoreSelected([node.id])
+        else if (tapIndex === 1)
+          purgeSelected([node.id])
+      },
+    })
+    return
+  }
+
+  const actions: Array<{ label: string, run: () => void }> = []
+  if (!node.isDir && previewKindOf(node.name, node.mime) !== 'none')
+    actions.push({ label: '预览', run: () => openNode(node) })
+  if (!node.isDir)
+    actions.push({ label: '下载', run: () => downloadNode(node) })
+  if (!node.isDir && node.storageProvider === 'hf')
+    actions.push({ label: 'HF 历史版本', run: () => openHfHistory(node) })
+  actions.push({ label: '分享', run: () => openShare(node) })
+  actions.push({ label: '重命名', run: () => openRename(node) })
+  actions.push({ label: '移动到…', run: () => openPicker('move', [node.id]) })
+  actions.push({ label: '删除', run: () => trashSelected([node.id]) })
+
+  uni.showActionSheet({
+    itemList: actions.map(a => a.label),
+    success: ({ tapIndex }) => {
+      actions[tapIndex]?.run()
+    },
+  })
+}
 </script>
 
 <template>
   <ot-tool-layout>
     <!-- 顶部配额与快捷工具栏 -->
     <ot-panel>
-      <view class="flex flex-wrap items-center justify-between gap-3">
-        <view class="min-w-220px flex-1">
-          <view class="flex items-center justify-between text-12px">
+      <view class="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <view class="min-w-180px flex-1">
+          <view class="flex items-center justify-between text-11px sm:text-12px">
             <text class="text-main font-600">存储空间</text>
             <text class="ot-mono text-muted">
-              {{ formatBytes(quota.used) }} / {{ formatBytes(quota.total) }}（{{ quota.count }} 个文件）
+              {{ formatBytes(quota.used) }} / {{ quota.total > 0 ? formatBytes(quota.total) : '不限' }}（{{ quota.count }}）
             </text>
           </view>
-          <view class="mt-1.5 h-6px overflow-hidden rounded-full bg-[var(--ot-fill)]">
+          <view class="mt-1 h-5px overflow-hidden rounded-full bg-[var(--ot-fill)] sm:mt-1.5 sm:h-6px">
             <view
               class="h-full rounded-full transition-all"
-              :style="{ width: `${quotaPercent}%`, background: quotaPercent > 90 ? '#ef4444' : 'var(--wot-color-theme)' }"
+              :style="{ width: `${quota.total > 0 ? quotaPercent : 0}%`, background: quotaPercent > 90 ? '#ef4444' : 'var(--wot-color-theme)' }"
             />
           </view>
         </view>
-        <view class="flex flex-wrap items-center gap-2">
+        <view class="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <wd-button size="small" type="info" plain @click="webdavOpen = true">
-            WebDAV 挂载
+            WebDAV
           </wd-button>
           <wd-button size="small" type="info" plain @click="openShare(null)">
-            分享管理
+            分享
           </wd-button>
           <wd-button
             size="small" :type="trashedMode ? 'warning' : 'info'" :plain="!trashedMode"
             @click="toggleTrashMode"
           >
-            {{ trashedMode ? '返回网盘' : '回收站' }}
+            {{ trashedMode ? '返回' : '回收站' }}
           </wd-button>
         </view>
       </view>
@@ -605,21 +639,21 @@ function openShare(node: IDriveNode | null) {
             </wd-button>
           </template>
 
-          <view class="min-w-160px flex-1">
+          <view class="min-w-120px flex-1">
             <input
-              v-model="keyword" class="ot-input h-34px text-13px"
+              v-model="keyword" class="ot-input h-30px text-12px sm:h-34px sm:text-13px"
               placeholder="搜索文件名…" :maxlength="100"
             >
           </view>
 
-          <view class="flex items-center gap-1 rounded-8px bg-[var(--ot-fill)] p-1 text-12px">
+          <view class="flex items-center gap-0.5 rounded-8px bg-[var(--ot-fill)] p-0.5 text-11px sm:gap-1 sm:p-1 sm:text-12px">
             <text class="ot-drive__sort" :class="{ 'is-on': sortBy === 'name' }" @click="setSort('name')">名称</text>
             <text class="ot-drive__sort" :class="{ 'is-on': sortBy === 'size' }" @click="setSort('size')">大小</text>
             <text class="ot-drive__sort" :class="{ 'is-on': sortBy === 'time' }" @click="setSort('time')">时间</text>
           </view>
 
           <view
-            class="cursor-pointer rounded-8px bg-[var(--ot-fill)] p-2 text-16px text-main"
+            class="cursor-pointer rounded-8px bg-[var(--ot-fill)] p-1.5 text-15px text-main sm:p-2 sm:text-16px"
             :class="viewMode === 'list' ? 'i-carbon-grid' : 'i-carbon-list'"
             title="切换视图"
             @click="viewMode = viewMode === 'list' ? 'grid' : 'list'"
@@ -627,7 +661,7 @@ function openShare(node: IDriveNode | null) {
         </view>
 
         <!-- 面包屑导航 -->
-        <view v-if="!trashedMode && !keyword.trim()" class="mt-3 flex flex-wrap items-center gap-1 text-13px">
+        <view v-if="!trashedMode && !keyword.trim()" class="mt-2 flex flex-wrap items-center gap-1 text-12px sm:mt-3 sm:text-13px">
           <text
             class="cursor-pointer text-[var(--wot-color-theme)] font-500"
             @click="openFolder(0)"
@@ -691,7 +725,7 @@ function openShare(node: IDriveNode | null) {
         </view>
 
         <!-- 列表视图 -->
-        <view v-else-if="viewMode === 'list'" class="mt-3 divide-y divide-[var(--ot-border)]">
+        <view v-else-if="viewMode === 'list'" class="mt-2 sm:mt-3 divide-y divide-[var(--ot-border)]">
           <view
             v-for="node in items" :key="node.id"
             class="ot-drive__row" :class="{ 'is-selected': selectedIds.has(node.id) }"
@@ -700,12 +734,12 @@ function openShare(node: IDriveNode | null) {
               class="ot-drive__check" :class="{ 'is-checked': selectedIds.has(node.id) }"
               @click.stop="toggleSelect(node.id)"
             >
-              <view v-if="selectedIds.has(node.id)" class="i-carbon-checkmark text-12px text-white" />
+              <view v-if="selectedIds.has(node.id)" class="i-carbon-checkmark text-11px text-white sm:text-12px" />
             </view>
 
             <view
               v-if="!node.isDir && previewKindOf(node.name, node.mime) === 'image' && node.previewPath && !thumbErrors.has(node.id)"
-              class="h-36px w-36px shrink-0 cursor-pointer overflow-hidden rounded-8px bg-[var(--ot-fill)]"
+              class="h-28px w-28px shrink-0 cursor-pointer overflow-hidden rounded-6px bg-[var(--ot-fill)] sm:h-36px sm:w-36px sm:rounded-8px"
               @click="openNode(node)"
             >
               <!-- #ifdef H5 -->
@@ -723,27 +757,34 @@ function openShare(node: IDriveNode | null) {
             </view>
             <view
               v-else
-              class="shrink-0 text-22px" :class="fileIconOf(node.isDir, node.name, node.mime).icon"
+              class="shrink-0 text-18px sm:text-22px" :class="fileIconOf(node.isDir, node.name, node.mime).icon"
               :style="{ color: fileIconOf(node.isDir, node.name, node.mime).color }"
               @click="openNode(node)"
             />
 
             <view class="min-w-0 flex-1 cursor-pointer" @click="openNode(node)">
-              <view class="truncate text-14px text-main font-500">
+              <view class="truncate text-13px text-main font-500 sm:text-14px">
                 {{ node.name }}
               </view>
-              <view class="mt-0.5 flex items-center gap-1.5 text-11px text-muted">
-                <text>{{ node.isDir ? '文件夹' : formatBytes(node.size) }} · {{ dayjs(node.updatedAt * 1000).format('YYYY-MM-DD HH:mm') }}</text>
+              <view class="mt-0.5 flex items-center gap-1 text-10px text-muted sm:gap-1.5 sm:text-11px">
+                <text class="truncate">{{ node.isDir ? '目录' : formatBytes(node.size) }} · {{ dayjs(node.updatedAt * 1000).format('MM-DD HH:mm') }}</text>
                 <text
                   v-if="!node.isDir && node.storageProvider"
-                  class="rounded bg-[var(--ot-fill)] px-1 py-0.2 text-[10px] font-600 uppercase"
+                  class="shrink-0 rounded bg-[var(--ot-fill)] px-1 py-0.2 text-[9px] font-600 uppercase sm:text-[10px]"
                 >
                   {{ node.storageProvider }}
                 </text>
               </view>
             </view>
 
-            <view class="flex shrink-0 items-center gap-1">
+            <!-- 手机竖屏紧凑操作：下载 + 更多菜单 -->
+            <view class="flex shrink-0 items-center gap-0.5 sm:hidden">
+              <view v-if="!trashedMode && !node.isDir" class="i-carbon-download ot-drive__act" title="下载" @click="downloadNode(node)" />
+              <view class="i-carbon-overflow-menu-vertical ot-drive__act" title="更多操作" @click="openNodeActions(node)" />
+            </view>
+
+            <!-- 桌面端完整内联操作 -->
+            <view class="hidden shrink-0 items-center gap-1 sm:flex">
               <template v-if="!trashedMode">
                 <view
                   v-if="!node.isDir && previewKindOf(node.name, node.mime) !== 'none'"
@@ -772,7 +813,7 @@ function openShare(node: IDriveNode | null) {
         </view>
 
         <!-- 网格视图 -->
-        <view v-else class="grid grid-cols-2 mt-3 gap-3 lg:grid-cols-5 sm:grid-cols-3">
+        <view v-else class="grid grid-cols-3 mt-2 gap-2 lg:grid-cols-5 sm:mt-3 sm:gap-3">
           <view
             v-for="node in items" :key="node.id"
             class="ot-drive__card" :class="{ 'is-selected': selectedIds.has(node.id) }"
@@ -782,11 +823,11 @@ function openShare(node: IDriveNode | null) {
               class="ot-drive__check is-card" :class="{ 'is-checked': selectedIds.has(node.id) }"
               @click.stop="toggleSelect(node.id)"
             >
-              <view v-if="selectedIds.has(node.id)" class="i-carbon-checkmark text-12px text-white" />
+              <view v-if="selectedIds.has(node.id)" class="i-carbon-checkmark text-11px text-white sm:text-12px" />
             </view>
             <view
               v-if="!node.isDir && previewKindOf(node.name, node.mime) === 'image' && node.previewPath && !thumbErrors.has(node.id)"
-              class="mb-2 h-84px w-full overflow-hidden rounded-8px bg-[var(--ot-fill)]"
+              class="mb-1.5 h-56px w-full overflow-hidden rounded-6px bg-[var(--ot-fill)] sm:mb-2 sm:h-84px sm:rounded-8px"
             >
               <!-- #ifdef H5 -->
               <img
@@ -803,10 +844,10 @@ function openShare(node: IDriveNode | null) {
             </view>
             <view
               v-else
-              class="mx-auto my-2 text-38px" :class="fileIconOf(node.isDir, node.name, node.mime).icon"
+              class="mx-auto my-1 text-28px sm:my-2 sm:text-38px" :class="fileIconOf(node.isDir, node.name, node.mime).icon"
               :style="{ color: fileIconOf(node.isDir, node.name, node.mime).color }"
             />
-            <view class="truncate text-center text-13px text-main font-500">
+            <view class="truncate text-center text-11px text-main font-500 sm:text-13px">
               {{ node.name }}
             </view>
             <view class="mt-0.5 text-center text-11px text-muted">
@@ -994,10 +1035,15 @@ function openShare(node: IDriveNode | null) {
 .ot-drive__row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 6px;
+  gap: 8px;
+  padding: 6px 4px;
   border-radius: 8px;
   transition: background-color 0.15s;
+
+  @media (min-width: 640px) {
+    gap: 10px;
+    padding: 10px 6px;
+  }
 
   &:hover,
   &.is-selected {
@@ -1007,11 +1053,16 @@ function openShare(node: IDriveNode | null) {
 
 .ot-drive__card {
   position: relative;
-  padding: 14px 10px;
-  border-radius: 12px;
+  padding: 8px 6px;
+  border-radius: 10px;
   border: 1px solid var(--ot-border);
   background: var(--ot-card);
   cursor: pointer;
+
+  @media (min-width: 640px) {
+    padding: 14px 10px;
+    border-radius: 12px;
+  }
 
   &.is-selected {
     border-color: var(--wot-color-theme);

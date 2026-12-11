@@ -11,6 +11,11 @@ export const DEFAULT_TG_CHUNK_SIZE = 18 * 1024 * 1024 // 18 MB（严格低于 Bo
 export const R2_FREE_QUOTA_BYTES = 10 * 1024 * 1024 * 1024 // 10 GB
 export const HF_FREE_QUOTA_BYTES = 100 * 1024 * 1024 * 1024 // 100 GB
 export const DEFAULT_HF_AI_MODEL = 'Qwen/Qwen2.5-7B-Instruct'
+export const DEFAULT_DRIVE_QUOTA_BYTES = 50 * 1024 * 1024 * 1024 // 50 GB
+export const DEFAULT_FILES_QUOTA_BYTES = 5 * 1024 * 1024 * 1024 // 5 GB
+export const DEFAULT_FILES_MAX_COUNT = 200
+export const DEFAULT_IMAGES_QUOTA_BYTES = 5 * 1024 * 1024 * 1024 // 5 GB
+export const DEFAULT_IMAGES_MAX_COUNT = 2000
 
 export function isProviderAvailableForConfig(cfg: StorageConfig, id: 'hf' | 'tg'): boolean {
   if (id === 'hf')
@@ -20,6 +25,12 @@ export function isProviderAvailableForConfig(cfg: StorageConfig, id: 'hf' | 'tg'
 
 interface StoredPlainConfig {
   routingMode?: StorageRoutingMode
+  userRoutingMode?: StorageRoutingMode
+  driveQuotaBytes?: number
+  filesQuotaBytes?: number
+  filesMaxCount?: number
+  imagesQuotaBytes?: number
+  imagesMaxCount?: number
   autoThresholdBytes?: number
   autoTgThresholdBytes?: number
   hfEnabled?: boolean
@@ -118,6 +129,10 @@ export async function getStorageConfig(env: Env): Promise<StorageConfig> {
     ? plain.routingMode
     : 'r2'
 
+  const userRoutingMode: StorageRoutingMode = (plain.userRoutingMode === 'r2' || plain.userRoutingMode === 'hf' || plain.userRoutingMode === 'tg' || plain.userRoutingMode === 'auto')
+    ? plain.userRoutingMode
+    : 'tg'
+
   const hfToken = (secrets.hfToken || env.HF_TOKEN || '').trim()
   const hfRepo = (plain.hfRepo || env.HF_REPO || '').trim()
   const tgBotToken = (secrets.tgBotToken || env.TG_BOT_TOKEN || '').trim()
@@ -125,6 +140,22 @@ export async function getStorageConfig(env: Env): Promise<StorageConfig> {
 
   const cfg: StorageConfig = {
     routingMode,
+    userRoutingMode,
+    driveQuotaBytes: Number.isFinite(plain.driveQuotaBytes) && (plain.driveQuotaBytes ?? -1) >= 0
+      ? Number(plain.driveQuotaBytes)
+      : (Number(env.DRIVE_QUOTA_BYTES) > 0 ? Number(env.DRIVE_QUOTA_BYTES) : DEFAULT_DRIVE_QUOTA_BYTES),
+    filesQuotaBytes: Number.isFinite(plain.filesQuotaBytes) && (plain.filesQuotaBytes ?? -1) >= 0
+      ? Number(plain.filesQuotaBytes)
+      : DEFAULT_FILES_QUOTA_BYTES,
+    filesMaxCount: Number.isFinite(plain.filesMaxCount) && (plain.filesMaxCount ?? -1) >= 0
+      ? Number(plain.filesMaxCount)
+      : DEFAULT_FILES_MAX_COUNT,
+    imagesQuotaBytes: Number.isFinite(plain.imagesQuotaBytes) && (plain.imagesQuotaBytes ?? -1) >= 0
+      ? Number(plain.imagesQuotaBytes)
+      : DEFAULT_IMAGES_QUOTA_BYTES,
+    imagesMaxCount: Number.isFinite(plain.imagesMaxCount) && (plain.imagesMaxCount ?? -1) >= 0
+      ? Number(plain.imagesMaxCount)
+      : DEFAULT_IMAGES_MAX_COUNT,
     autoThresholdBytes: Number.isFinite(plain.autoThresholdBytes) && (plain.autoThresholdBytes ?? 0) > 0
       ? Number(plain.autoThresholdBytes)
       : DEFAULT_AUTO_THRESHOLD,
@@ -170,6 +201,12 @@ export async function getStorageConfig(env: Env): Promise<StorageConfig> {
 
 export interface SaveStoragePayload {
   routingMode?: StorageRoutingMode
+  userRoutingMode?: StorageRoutingMode
+  driveQuotaBytes?: number
+  filesQuotaBytes?: number
+  filesMaxCount?: number
+  imagesQuotaBytes?: number
+  imagesMaxCount?: number
   autoThresholdBytes?: number
   autoTgThresholdBytes?: number
   hfEnabled?: boolean
@@ -203,6 +240,26 @@ export async function saveStorageConfig(env: Env, body: SaveStoragePayload): Pro
   const routingMode = body.routingMode ?? current.routingMode
   if (!['r2', 'hf', 'tg', 'auto'].includes(routingMode))
     throw new ApiError(400, '存储路由模式不正确')
+
+  const userRoutingMode = body.userRoutingMode ?? current.userRoutingMode
+  if (!['r2', 'hf', 'tg', 'auto'].includes(userRoutingMode))
+    throw new ApiError(400, '普通用户存储路由模式不正确')
+
+  const driveQuotaBytes = body.driveQuotaBytes !== undefined
+    ? Math.max(0, Math.floor(Number(body.driveQuotaBytes) || 0))
+    : current.driveQuotaBytes
+  const filesQuotaBytes = body.filesQuotaBytes !== undefined
+    ? Math.max(0, Math.floor(Number(body.filesQuotaBytes) || 0))
+    : current.filesQuotaBytes
+  const filesMaxCount = body.filesMaxCount !== undefined
+    ? Math.max(0, Math.floor(Number(body.filesMaxCount) || 0))
+    : current.filesMaxCount
+  const imagesQuotaBytes = body.imagesQuotaBytes !== undefined
+    ? Math.max(0, Math.floor(Number(body.imagesQuotaBytes) || 0))
+    : current.imagesQuotaBytes
+  const imagesMaxCount = body.imagesMaxCount !== undefined
+    ? Math.max(0, Math.floor(Number(body.imagesMaxCount) || 0))
+    : current.imagesMaxCount
 
   const autoThresholdBytes = body.autoThresholdBytes !== undefined
     ? Math.max(1024 * 1024, Math.min(5 * 1024 * 1024 * 1024, Number(body.autoThresholdBytes) || DEFAULT_AUTO_THRESHOLD))
@@ -280,6 +337,12 @@ export async function saveStorageConfig(env: Env, body: SaveStoragePayload): Pro
 
   const plainObj: StoredPlainConfig = {
     routingMode,
+    userRoutingMode,
+    driveQuotaBytes,
+    filesQuotaBytes,
+    filesMaxCount,
+    imagesQuotaBytes,
+    imagesMaxCount,
     autoThresholdBytes,
     autoTgThresholdBytes,
     hfEnabled,
@@ -341,32 +404,69 @@ export async function getStorageOverview(env: Env) {
       driveStats = [{ storage_provider: 'r2', bytes: res.bytes, count: res.count }]
   }
 
-  const filesRow = await env.DB.prepare(
-    'SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS count FROM files WHERE burned = 0',
-  ).first<{ bytes: number, count: number }>().catch(() => ({ bytes: 0, count: 0 }))
+  let filesStats: Array<{ storage_provider: string, bytes: number, count: number }> = []
+  try {
+    const res = await env.DB.prepare(
+      'SELECT storage_provider, COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS count FROM files WHERE burned = 0 GROUP BY storage_provider',
+    ).all<{ storage_provider: string, bytes: number, count: number }>()
+    filesStats = res.results
+  }
+  catch {
+    const res = await env.DB.prepare(
+      'SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS count FROM files WHERE burned = 0',
+    ).first<{ bytes: number, count: number }>().catch(() => ({ bytes: 0, count: 0 }))
+    if (res)
+      filesStats = [{ storage_provider: 'r2', bytes: res.bytes, count: res.count }]
+  }
 
-  const imagesRow = await env.DB.prepare(
-    'SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS count FROM images',
-  ).first<{ bytes: number, count: number }>().catch(() => ({ bytes: 0, count: 0 }))
+  let imagesStats: Array<{ storage_provider: string, bytes: number, count: number }> = []
+  try {
+    const res = await env.DB.prepare(
+      'SELECT storage_provider, COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS count FROM images GROUP BY storage_provider',
+    ).all<{ storage_provider: string, bytes: number, count: number }>()
+    imagesStats = res.results
+  }
+  catch {
+    const res = await env.DB.prepare(
+      'SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS count FROM images',
+    ).first<{ bytes: number, count: number }>().catch(() => ({ bytes: 0, count: 0 }))
+    if (res)
+      imagesStats = [{ storage_provider: 'r2', bytes: res.bytes, count: res.count }]
+  }
 
   const chunkRow = await env.DB.prepare(
     'SELECT COUNT(*) AS count, COALESCE(SUM(chunk_size), 0) AS bytes FROM storage_chunks',
   ).first<{ count: number, bytes: number }>().catch(() => ({ count: 0, bytes: 0 }))
 
-  const byProvider = new Map(driveStats.map(s => [s.storage_provider || 'r2', s]))
-  const r2Drive = byProvider.get('r2') || { bytes: 0, count: 0 }
-  const hfDrive = byProvider.get('hf') || { bytes: 0, count: 0 }
-  const tgDrive = byProvider.get('tg') || { bytes: 0, count: 0 }
+  const byDrive = new Map(driveStats.map(s => [s.storage_provider || 'r2', s]))
+  const byFiles = new Map(filesStats.map(s => [s.storage_provider || 'r2', s]))
+  const byImages = new Map(imagesStats.map(s => [s.storage_provider || 'r2', s]))
 
-  const r2FilesBytes = filesRow?.bytes ?? 0
-  const r2FilesCount = filesRow?.count ?? 0
-  const r2ImagesBytes = imagesRow?.bytes ?? 0
-  const r2ImagesCount = imagesRow?.count ?? 0
-  const r2TotalUsed = r2Drive.bytes + r2FilesBytes + r2ImagesBytes
+  const r2Drive = byDrive.get('r2') || { bytes: 0, count: 0 }
+  const hfDrive = byDrive.get('hf') || { bytes: 0, count: 0 }
+  const tgDrive = byDrive.get('tg') || { bytes: 0, count: 0 }
+
+  const r2Files = byFiles.get('r2') || { bytes: 0, count: 0 }
+  const hfFiles = byFiles.get('hf') || { bytes: 0, count: 0 }
+  const tgFiles = byFiles.get('tg') || { bytes: 0, count: 0 }
+
+  const r2Images = byImages.get('r2') || { bytes: 0, count: 0 }
+  const hfImages = byImages.get('hf') || { bytes: 0, count: 0 }
+  const tgImages = byImages.get('tg') || { bytes: 0, count: 0 }
+
+  const r2TotalUsed = r2Drive.bytes + r2Files.bytes + r2Images.bytes
+  const hfTotalUsed = hfDrive.bytes + hfFiles.bytes + hfImages.bytes
+  const tgTotalUsed = tgDrive.bytes + tgFiles.bytes + tgImages.bytes
 
   return {
     config: {
       routingMode: cfg.routingMode,
+      userRoutingMode: cfg.userRoutingMode,
+      driveQuotaBytes: cfg.driveQuotaBytes,
+      filesQuotaBytes: cfg.filesQuotaBytes,
+      filesMaxCount: cfg.filesMaxCount,
+      imagesQuotaBytes: cfg.imagesQuotaBytes,
+      imagesMaxCount: cfg.imagesMaxCount,
       autoThresholdBytes: cfg.autoThresholdBytes,
       autoTgThresholdBytes: cfg.autoTgThresholdBytes,
       hfEnabled: cfg.hfEnabled,
@@ -398,29 +498,29 @@ export async function getStorageOverview(env: Env) {
         available: Boolean(env.FILES),
         usedBytes: r2TotalUsed,
         limitBytes: R2_FREE_QUOTA_BYTES,
-        fileCount: r2Drive.count + r2FilesCount + r2ImagesCount,
+        fileCount: r2Drive.count + r2Files.count + r2Images.count,
         breakdown: {
           driveBytes: r2Drive.bytes,
           driveCount: r2Drive.count,
-          filesBytes: r2FilesBytes,
-          filesCount: r2FilesCount,
-          imagesBytes: r2ImagesBytes,
-          imagesCount: r2ImagesCount,
+          filesBytes: r2Files.bytes,
+          filesCount: r2Files.count,
+          imagesBytes: r2Images.bytes,
+          imagesCount: r2Images.count,
         },
       },
       hf: {
         available: Boolean(cfg.hfEnabled && cfg.hfRepo && cfg.hfToken),
         repo: cfg.hfRepo,
-        usedBytes: hfDrive.bytes,
+        usedBytes: hfTotalUsed,
         limitBytes: HF_FREE_QUOTA_BYTES,
-        fileCount: hfDrive.count,
+        fileCount: hfDrive.count + hfFiles.count + hfImages.count,
       },
       tg: {
         available: Boolean(cfg.tgEnabled && cfg.tgBotToken && cfg.tgChatId),
         chatId: cfg.tgChatId,
-        usedBytes: tgDrive.bytes,
+        usedBytes: tgTotalUsed,
         limitBytes: 0, // 理论上无限容量
-        fileCount: tgDrive.count,
+        fileCount: tgDrive.count + tgFiles.count + tgImages.count,
         chunkCount: chunkRow?.count ?? 0,
         chunkBytes: chunkRow?.bytes ?? 0,
       },

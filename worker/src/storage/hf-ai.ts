@@ -80,7 +80,7 @@ export async function aiAssist(req: Request, env: Env) {
   if (action === 'todo_split') {
     let items: string[] = []
     try {
-      const cleaned = result.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim()
+      const cleaned = result.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim()
       const parsed = JSON.parse(cleaned)
       if (Array.isArray(parsed))
         items = parsed.map(x => String(x).trim()).filter(Boolean).slice(0, 10)

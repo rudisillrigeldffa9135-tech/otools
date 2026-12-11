@@ -20,6 +20,12 @@ const probeResults = reactive<Record<StorageProviderId, IStorageProbeResult | nu
 
 const form = reactive({
   routingMode: 'r2' as StorageRoutingMode,
+  userRoutingMode: 'tg' as StorageRoutingMode,
+  driveQuotaGb: '50',
+  filesQuotaGb: '5',
+  filesMaxCount: '200',
+  imagesQuotaGb: '5',
+  imagesMaxCount: '2000',
   autoThresholdMb: '20',
   autoTgThresholdMb: '0',
   hfEnabled: false,
@@ -76,6 +82,12 @@ function applyOverview(data: IStorageOverview) {
   overview.value = data
   const c = data.config
   form.routingMode = c.routingMode
+  form.userRoutingMode = c.userRoutingMode || 'tg'
+  form.driveQuotaGb = String(c.driveQuotaBytes > 0 ? Math.round((c.driveQuotaBytes / 1024 / 1024 / 1024) * 100) / 100 : 0)
+  form.filesQuotaGb = String(c.filesQuotaBytes > 0 ? Math.round((c.filesQuotaBytes / 1024 / 1024 / 1024) * 100) / 100 : 0)
+  form.filesMaxCount = String(c.filesMaxCount ?? 200)
+  form.imagesQuotaGb = String(c.imagesQuotaBytes > 0 ? Math.round((c.imagesQuotaBytes / 1024 / 1024 / 1024) * 100) / 100 : 0)
+  form.imagesMaxCount = String(c.imagesMaxCount ?? 2000)
   form.autoThresholdMb = String(Math.max(1, Math.round(c.autoThresholdBytes / 1024 / 1024)))
   form.autoTgThresholdMb = String(Math.max(0, Math.round(c.autoTgThresholdBytes / 1024 / 1024)))
   form.hfEnabled = c.hfEnabled
@@ -142,6 +154,12 @@ async function save() {
     const chunkMb = Math.max(1, Math.min(19, Number(form.tgChunkMb) || 18))
     const res = await updateAdminStorage({
       routingMode: form.routingMode,
+      userRoutingMode: form.userRoutingMode,
+      driveQuotaBytes: Math.max(0, Math.round((Number(form.driveQuotaGb) || 0) * 1024 * 1024 * 1024)),
+      filesQuotaBytes: Math.max(0, Math.round((Number(form.filesQuotaGb) || 0) * 1024 * 1024 * 1024)),
+      filesMaxCount: Math.max(0, Math.floor(Number(form.filesMaxCount) || 0)),
+      imagesQuotaBytes: Math.max(0, Math.round((Number(form.imagesQuotaGb) || 0) * 1024 * 1024 * 1024)),
+      imagesMaxCount: Math.max(0, Math.floor(Number(form.imagesMaxCount) || 0)),
       autoThresholdBytes: autoMb * 1024 * 1024,
       autoTgThresholdBytes: autoTgMb * 1024 * 1024,
       hfEnabled: form.hfEnabled,
@@ -398,7 +416,7 @@ async function bindTgWebhook() {
         <!-- 默认写入策略 -->
         <view class="flex flex-col gap-1.5">
           <text class="text-sm text-main font-600">
-            轻网盘默认写入策略
+            管理员默认写入策略
           </text>
           <view class="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <view
@@ -413,6 +431,65 @@ async function bindTgWebhook() {
               </view>
               <view class="mt-0.5 text-[11px] text-muted leading-snug">
                 {{ opt.desc }}
+              </view>
+            </view>
+          </view>
+
+          <text class="mt-2 text-sm text-main font-600">
+            普通用户（非管理员）所有工具默认存储方式
+          </text>
+          <view class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <view
+              v-for="opt in ROUTING_OPTIONS"
+              :key="`user-${opt.value}`"
+              class="cursor-pointer border rounded-lg p-2 transition-colors"
+              :class="form.userRoutingMode === opt.value ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30' : 'border-gray-200 dark:border-gray-700'"
+              @click="form.userRoutingMode = opt.value"
+            >
+              <view class="text-xs text-main font-600">
+                {{ opt.label }}
+              </view>
+              <view class="mt-0.5 text-[11px] text-muted leading-snug">
+                {{ opt.value === 'tg' ? '推荐：不占 R2/HF 额度' : opt.desc }}
+              </view>
+            </view>
+          </view>
+
+          <!-- 各工具单用户存储上限设置 -->
+          <view class="mt-2 flex flex-col gap-2 border border-gray-200 rounded-xl p-3 dark:border-gray-700">
+            <text class="text-sm text-main font-600">
+              各工具单用户存储上限（填 0 表示不限制）
+            </text>
+            <view class="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <view class="flex flex-col gap-1">
+                <text class="text-[11px] text-muted">
+                  轻网盘上限 (GB)
+                </text>
+                <wd-input v-model="form.driveQuotaGb" type="number" placeholder="50" />
+              </view>
+              <view class="flex flex-col gap-1">
+                <text class="text-[11px] text-muted">
+                  快传容量上限 (GB)
+                </text>
+                <wd-input v-model="form.filesQuotaGb" type="number" placeholder="5" />
+              </view>
+              <view class="flex flex-col gap-1">
+                <text class="text-[11px] text-muted">
+                  快传文件数上限
+                </text>
+                <wd-input v-model="form.filesMaxCount" type="number" placeholder="200" />
+              </view>
+              <view class="flex flex-col gap-1">
+                <text class="text-[11px] text-muted">
+                  图床容量上限 (GB)
+                </text>
+                <wd-input v-model="form.imagesQuotaGb" type="number" placeholder="5" />
+              </view>
+              <view class="flex flex-col gap-1">
+                <text class="text-[11px] text-muted">
+                  图床图片数上限
+                </text>
+                <wd-input v-model="form.imagesMaxCount" type="number" placeholder="2000" />
               </view>
             </view>
           </view>

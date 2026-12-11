@@ -322,7 +322,7 @@ const usedBytes = ref(0)
 const maxCount = ref(500)
 const maxBytes = ref(1024 * 1024 * 1024)
 
-const usagePercent = computed(() => Math.min(100, Math.round((usedBytes.value / (maxBytes.value || 1)) * 100)))
+const usagePercent = computed(() => maxBytes.value > 0 ? Math.min(100, Math.round((usedBytes.value / maxBytes.value) * 100)) : 0)
 
 async function loadGallery() {
   if (!loggedIn.value)
@@ -528,7 +528,7 @@ onShow(() => {
       <ot-panel title="我的图库">
         <template #extra>
           <text class="text-xs text-gray-400">
-            {{ usedCount }}/{{ maxCount }} 张 · {{ formatBytes(usedBytes) }}/{{ formatBytes(maxBytes) }} ({{ usagePercent }}%)
+            {{ usedCount }}/{{ maxCount > 0 ? maxCount : '不限' }} 张 · {{ formatBytes(usedBytes) }}/{{ maxBytes > 0 ? formatBytes(maxBytes) : '不限' }}<text v-if="maxBytes > 0"> ({{ usagePercent }}%)</text>
           </text>
         </template>
 
@@ -558,7 +558,7 @@ onShow(() => {
             暂无图片，上传一张试试吧
           </view>
 
-          <view class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <view class="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3">
             <view
               v-for="item in gallery"
               :key="item.code"
