@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import type { IDriveNode, IDriveShare } from '@/api/drive'
 import dayjs from 'dayjs'
-import { createDriveShare, deleteDriveShare, listDriveShares } from '@/api/drive'
+import { createDriveBatchShare, createDriveShare, deleteDriveShare, listDriveShares } from '@/api/drive'
 import { copyText, toast } from '@/utils/common'
 import { getShareOrigin } from '@/utils/site'
 
 const props = defineProps<{
   target: IDriveNode | null
+  targets?: IDriveNode[]
 }>()
+
+const activeTargets = computed(() => {
+  if (props.targets?.length)
+    return props.targets
+  return props.target ? [props.target] : []
+})
 
 const open = defineModel<boolean>({ required: true })
 
@@ -42,11 +49,13 @@ watch(open, (v) => {
 })
 
 async function submit() {
-  if (!props.target)
+  if (!activeTargets.value.length)
     return
   creating.value = true
   try {
-    const res = await createDriveShare(props.target.id, ttl.value, password.value.trim())
+    const res = activeTargets.value.length === 1
+      ? await createDriveShare(activeTargets.value[0].id, ttl.value, password.value.trim())
+      : await createDriveBatchShare(activeTargets.value.map(t => t.id), ttl.value, password.value.trim())
     createdShare.value = res
     copyText(shareUrl(res.code))
     await loadShares()
@@ -70,10 +79,10 @@ async function cancelShare(id: number) {
   >
     <view class="ot-ds">
       <view class="pr-6 text-16px text-main font-600">
-        {{ target ? `分享「${target.name}」` : '我的外链分享' }}
+        {{ activeTargets.length > 1 ? `批量分享 (${activeTargets.length} 项)` : (activeTargets.length === 1 ? `分享「${activeTargets[0].name}」` : '我的外链分享') }}
       </view>
 
-      <template v-if="target">
+      <template v-if="activeTargets.length">
         <view class="mt-3 text-12px text-sub">
           有效期
         </view>

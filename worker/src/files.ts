@@ -214,7 +214,7 @@ export async function uploadFile(req: Request, env: Env) {
     await checkQuota(env, user.id, meta.size)
     const { provider } = await resolveTargetProviderForUser(env, user, meta.size)
     const key = objectKey(user.id, meta.ttl)
-    ref = await storagePut(env, provider, key, file.stream() as ReadableStream<Uint8Array>, { mime: meta.mime })
+    ref = await storagePut(env, provider, key, file.stream() as ReadableStream<Uint8Array>, { mime: meta.mime, fileName: meta.name })
   }
   else {
     const size = Number(req.headers.get('Content-Length'))
@@ -234,7 +234,7 @@ export async function uploadFile(req: Request, env: Env) {
     await checkQuota(env, user.id, size)
     const { provider } = await resolveTargetProviderForUser(env, user, size)
     const key = objectKey(user.id, meta.ttl)
-    ref = await storagePut(env, provider, key, req.body as ReadableStream<Uint8Array>, { mime: meta.mime })
+    ref = await storagePut(env, provider, key, req.body as ReadableStream<Uint8Array>, { mime: meta.mime, fileName: meta.name })
   }
 
   try {

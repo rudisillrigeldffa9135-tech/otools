@@ -337,7 +337,7 @@ export async function handleWebdav(req: Request, env: Env): Promise<Response> {
         }
 
         const { provider } = await resolveTargetProvider(env, size)
-        const ref = await storagePut(env, provider, key, bodyData, { mime })
+        const ref = await storagePut(env, provider, key, bodyData, { mime, fileName: name })
 
         try {
           await putFileNodeFromDav(env, userId, parent.node.id, name, {

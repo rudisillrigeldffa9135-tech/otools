@@ -281,7 +281,8 @@ export async function uploadImage(req: Request, env: Env) {
   const name = sanitizeName(rawName)
   const { provider } = await resolveTargetProviderForUser(env, user, bytes.length)
   const key = imageObjectKey(user.id, ttl, detected.ext)
-  const ref = await storagePut(env, provider, key, bytes, { mime: detected.mime })
+  const fileName = name.includes('.') ? name : `${name}.${detected.ext}`
+  const ref = await storagePut(env, provider, key, bytes, { mime: detected.mime, fileName })
 
   try {
     const row = await insertRow(env, user, {

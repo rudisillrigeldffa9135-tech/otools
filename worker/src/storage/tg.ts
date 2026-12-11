@@ -24,6 +24,7 @@ export async function tgSendChunk(
   cfg: StorageConfig,
   chunk: Uint8Array,
   filename: string,
+  caption?: string,
 ): Promise<{ fileId: string, messageId: number, size: number }> {
   if (!cfg.tgEnabled || !cfg.tgBotToken || !cfg.tgChatId)
     throw new ApiError(503, 'Telegram 存储未配置或未启用')
@@ -31,6 +32,8 @@ export async function tgSendChunk(
   const form = new FormData()
   form.append('chat_id', cfg.tgChatId)
   form.append('disable_notification', 'true')
+  if (caption)
+    form.append('caption', caption.slice(0, 1000))
   form.append('document', new Blob([chunk as unknown as ArrayBuffer], { type: 'application/octet-stream' }), filename)
 
   const res = await fetch(`${TG_API_BASE}/bot${cfg.tgBotToken}/sendDocument`, {
@@ -67,11 +70,18 @@ export async function saveStorageChunks(env: Env, chunks: StorageChunkRecord[]) 
     await env.DB.batch(stmts.slice(i, i + 50))
 }
 
+function safeDisplayName(raw?: string, fallbackKey = 'file') {
+  // eslint-disable-next-line no-control-regex
+  const base = (raw || '').replace(/^.*[\\/]/, '').replace(/[\u0000-\u001F\u007F]/g, '').trim()
+  return (base || fallbackKey.split('/').pop() || 'file').slice(0, 180)
+}
+
 export async function tgPut(
   env: Env,
   cfg: StorageConfig,
   key: string,
   body: ReadableStream<Uint8Array> | ArrayBuffer | Uint8Array | Blob,
+  opts?: { fileName?: string },
 ): Promise<StorageObjectRef> {
   const buf = body instanceof Uint8Array
     ? body
@@ -85,9 +95,11 @@ export async function tgPut(
   const total = buf.byteLength
   const t = now()
   const records: StorageChunkRecord[] = []
+  const displayName = safeDisplayName(opts?.fileName, key)
+  const totalParts = Math.max(1, Math.ceil(total / chunkSize))
 
   if (total === 0) {
-    const sent = await tgSendChunk(cfg, new Uint8Array(0), `${key.split('/').pop() || 'file'}.part0`)
+    const sent = await tgSendChunk(cfg, new Uint8Array(0), displayName, `📄 ${displayName} (0 B)`)
     records.push({
       object_key: key,
       chunk_index: 0,
@@ -105,7 +117,9 @@ export async function tgPut(
     while (offset < total) {
       const end = Math.min(total, offset + chunkSize)
       const slice = buf.subarray(offset, end)
-      const sent = await tgSendChunk(cfg, slice, `${key.split('/').pop() || 'file'}.part${idx}`)
+      const chunkFileName = totalParts === 1 ? displayName : `${displayName}.part${idx + 1}`
+      const caption = totalParts === 1 ? `📄 ${displayName}` : `📦 ${displayName} (${idx + 1}/${totalParts})`
+      const sent = await tgSendChunk(cfg, slice, chunkFileName, caption)
       records.push({
         object_key: key,
         chunk_index: idx,

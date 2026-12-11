@@ -1,4 +1,4 @@
-export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'none'
+export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'archive' | 'none'
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0)
@@ -64,7 +64,7 @@ const TEXT_EXTS = new Set([
   'gitignore',
 ])
 
-const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v', 'mkv'])
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v', 'mkv', 'm3u8'])
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'aac', 'm4a'])
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico'])
 const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz'])
@@ -80,6 +80,8 @@ export function previewKindOf(name: string, mime = ''): PreviewKind {
     return 'audio'
   if (m === 'application/pdf' || ext === 'pdf')
     return 'pdf'
+  if (m === 'application/zip' || m === 'application/x-zip-compressed' || ext === 'zip')
+    return 'archive'
   if (m.startsWith('text/') || m === 'application/json' || m === 'application/xml' || TEXT_EXTS.has(ext))
     return 'text'
   return 'none'

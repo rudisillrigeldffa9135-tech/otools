@@ -150,6 +150,10 @@ export function createDriveShare(id: number, expiresIn: number, password = '') {
   return http.post<IDriveShare>(`/drive/nodes/${id}/share`, { expiresIn, password })
 }
 
+export function createDriveBatchShare(nodeIds: number[], expiresIn: number, password = '') {
+  return http.post<IDriveShare>('/drive/shares/batch', { nodeIds, expiresIn, password })
+}
+
 export function deleteDriveShare(id: number) {
   return http.delete<null>(`/drive/shares/${id}`)
 }
@@ -336,7 +340,7 @@ export async function uploadDriveFileH5(
         const partNumber = idx + 1
         const start = idx * chunkSize
         const chunk = file.slice(start, Math.min(file.size, start + chunkSize))
-        const qs = `uploadId=${encodeURIComponent(init.uploadId)}&key=${encodeURIComponent(init.key)}&partNumber=${partNumber}`
+        const qs = `uploadId=${encodeURIComponent(init.uploadId)}&key=${encodeURIComponent(init.key)}&partNumber=${partNumber}&name=${encodeURIComponent(file.name)}`
         const res = await xhrUpload(
           `${base}/drive/multipart/part?${qs}`,
           'PUT',

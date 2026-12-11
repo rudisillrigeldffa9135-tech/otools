@@ -674,6 +674,15 @@ async function bindTgWebhook() {
               一键注册 Webhook
             </wd-button>
           </view>
+          <view class="rounded-lg bg-sky-50/80 p-2.5 text-[11px] text-sky-900 leading-relaxed dark:bg-sky-950/30 dark:text-sky-200">
+            <view class="font-600">
+              使用步骤与无反应排查：
+            </view>
+            <view>1. 先向 <text class="font-mono">@userinfobot</text> 发消息获取你的个人纯数字 ID，填入上方「允许操作 Bot 的 TG 用户 ID」。</view>
+            <view>2. 若管理域名开启了 Cloudflare Access，请务必先在「域名与外链」Tab 配置免 Access 的「外链域名」（注册 Webhook 会自动绑定到外链域名，否则 Telegram 请求会被 CF Access 拦截导致命令无反应）。</view>
+            <view>3. 先点底部「保存全部存储与联动配置」，再点「一键注册 Webhook」。</view>
+            <view>4. 打开你创建的 Bot 私聊窗口发送 <text class="font-mono">/help</text>、<text class="font-mono">/note 笔记</text>、<text class="font-mono">/todo 待办</text>、<text class="font-mono">/short https://...</text>，或直接转发文件/图片（≤20 MB）即可。</view>
+          </view>
         </view>
 
         <!-- R2 自动冷迁移 -->
@@ -821,11 +830,45 @@ async function bindTgWebhook() {
 
       <view v-else class="flex flex-col gap-2 text-xs text-muted leading-relaxed">
         <text class="text-sm text-main font-600">
-          三、Hugging Face Space（16 GB 内存重型算力外挂）接入说明
+          三、Hugging Face Space（免费版 Gradio SDK · 2 vCPU / 16 GB 内存）最新接入教程
         </text>
-        <text>1. 在 Hugging Face 创建 Docker Space（免费版提供 2 vCPU / 16 GB RAM），暴露 POST <text class="text-main font-mono">/api/task</text> 接口。</text>
-        <text>2. 当在轻网盘触发异步任务（如解压大压缩包、PDF 转图、生成视频缩略图）时，Worker 会向 Space 发送 <text class="text-main font-mono">{ taskId, action, userId, parentId, fileName, fileUrl, callbackUrl }</text> 并在 Header 带上 <text class="text-main font-mono">X-Space-Secret</text>。</text>
-        <text>3. Space 从 <text class="text-main font-mono">fileUrl</text> 拉取文件处理完毕后，以 <text class="text-main font-mono">multipart/form-data</text>（字段 <text class="text-main font-mono">file, userId, parentId, fileName</text> + Header <text class="text-main font-mono">X-Space-Secret</text>）回传到 <text class="text-main font-mono">callbackUrl</text>，即可自动入库到网盘。</text>
+        <text class="text-amber-700 dark:text-amber-300">
+          说明：目前 HF 免费账号已限制新建 Docker SDK Space，但仍可免费创建 <text class="font-600">Gradio SDK</text>（CPU Basic 2 vCPU / 16 GB RAM）。利用 FastAPI + Gradio 挂载，即可在 Gradio Space 中直接暴露标准 REST 接口！
+        </text>
+        <text>1. 登录 huggingface.co → 右上角「New Space」：名称随意（如 <text class="text-main font-mono">otools-worker</text>），Space SDK 选择 <text class="text-main font-600">Gradio</text>，硬件选免费 <text class="text-main font-600">CPU basic (16GB RAM)</text>，可见性选 <text class="text-main font-600">Public</text>（若选 Private 需额外传递 HF_TOKEN，建议 Public + 请求头 <text class="text-main font-mono">X-Space-Secret</text> 密钥鉴权）。</text>
+        <text>2. 在 Space 仓库根目录创建 <text class="text-main font-mono">requirements.txt</text>：</text>
+        <view class="rounded-lg bg-gray-100 p-2 text-[11px] text-main font-mono dark:bg-gray-900">
+          fastapi
+          uvicorn
+          httpx
+          gradio
+        </view>
+        <text>3. 创建 <text class="text-main font-mono">app.py</text>（通过 <text class="text-main font-mono">gr.mount_gradio_app</text> 同时提供健康页与 <text class="text-main font-mono">/api/task</text> 接口）：</text>
+        <view class="whitespace-pre-wrap rounded-lg bg-gray-100 p-2 text-[11px] text-main font-mono dark:bg-gray-900">
+          import os, httpx, gradio as gr
+          from fastapi import FastAPI, Header, HTTPException, Request
+
+          SECRET = os.environ.get("SPACE_SECRET", "change-me")
+          app = FastAPI()
+
+          @app.post("/api/task")
+          async def handle_task(req: Request, x_space_secret: str = Header(default="")):
+          if x_space_secret != SECRET:
+          raise HTTPException(status_code=403, detail="Forbidden")
+          data = await req.json()
+          # data 包含: taskId, action, userId, parentId, fileName, fileUrl, callbackUrl
+          # 在此下载 data["fileUrl"] 处理后，POST multipart 到 data["callbackUrl"]
+          return {"ok": True, "taskId": data.get("taskId")}
+
+          demo = gr.Interface(fn=lambda s: f"OTools Space Running: {s}", inputs="text", outputs="text")
+          app = gr.mount_gradio_app(app, demo, path="/")
+
+          if __name__ == "__main__":
+          import uvicorn
+          uvicorn.run(app, host="0.0.0.0", port=7860)
+        </view>
+        <text>4. 在 Space 的「Settings → Variables and secrets」添加 Secret：<text class="text-main font-mono">SPACE_SECRET</text>（与本页填写的「Space 回调密钥」保持一致）。</text>
+        <text>5. Space 启动后，在页面右上角「⋯ → Embed this Space」获取直连域名（形如 <text class="text-main font-mono">https://用户名-otools-worker.hf.space</text>），填入上方「HF Space 服务地址」并保存即可。</text>
       </view>
     </ot-panel>
   </view>

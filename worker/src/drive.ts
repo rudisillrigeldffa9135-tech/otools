@@ -690,7 +690,7 @@ export async function uploadFile(req: Request, env: Env) {
     await checkQuota(env, user.id, size)
     const { provider } = await resolveTargetProviderForUser(env, user, size, preferredProvider || null)
     const key = driveObjectKey(user.id)
-    ref = await storagePut(env, provider, key, file.stream() as ReadableStream<Uint8Array>, { mime })
+    ref = await storagePut(env, provider, key, file.stream() as ReadableStream<Uint8Array>, { mime, fileName: name })
   }
   else {
     if (!Number.isInteger(parentId) || parentId < 0)
@@ -711,7 +711,7 @@ export async function uploadFile(req: Request, env: Env) {
     await checkQuota(env, user.id, size)
     const { provider } = await resolveTargetProviderForUser(env, user, size, preferredProvider || null)
     const key = driveObjectKey(user.id)
-    ref = await storagePut(env, provider, key, req.body as ReadableStream<Uint8Array>, { mime })
+    ref = await storagePut(env, provider, key, req.body as ReadableStream<Uint8Array>, { mime, fileName: name })
   }
 
   try {
@@ -794,7 +794,9 @@ export async function multipartPart(req: Request, env: Env) {
     const buf = new Uint8Array(await req.arrayBuffer())
     if (buf.byteLength > cfg.tgChunkSize + 1024 * 1024)
       throw new ApiError(413, 'Telegram 分片大小超出限制')
-    const sent = await tgSendChunk(cfg, buf, `${key.split('/').pop() || 'file'}.part${partNumber - 1}`)
+    const rawPartName = url.searchParams.get('name') || key.split('/').pop() || 'file'
+    const baseName = sanitizeDriveName(rawPartName)
+    const sent = await tgSendChunk(cfg, buf, `${baseName}.part${partNumber}`, `📦 ${baseName} (分片 ${partNumber})`)
     return {
       partNumber,
       etag: `${sent.fileId}|${sent.messageId}|${sent.size}`,
@@ -1074,7 +1076,7 @@ export async function migrateNodeStorage(req: Request, env: Env, params: Record<
     throw new ApiError(404, '源文件实体不存在，无法迁移')
 
   const newKey = driveObjectKey(user.id)
-  const newRef = await storagePut(env, target, newKey, obj.body, { mime: node.mime })
+  const newRef = await storagePut(env, target, newKey, obj.body, { mime: node.mime, fileName: node.name })
   const t = now()
   try {
     const updated = await env.DB.prepare(
@@ -1132,24 +1134,77 @@ export async function createShare(req: Request, env: Env, params: Record<string,
   throw new ApiError(500, '生成分享链接失败，请重试')
 }
 
+export async function createBatchShare(req: Request, env: Env) {
+  const user = await requireUser(req, env)
+  const body = await readJson(req)
+  const nodeIds = parseIds(body.nodeIds)
+  if (nodeIds.length === 1)
+    return createShare(req, env, { id: String(nodeIds[0]) })
+
+  const placeholders = nodeIds.map(() => '?').join(',')
+  const { results: nodes } = await env.DB.prepare(
+    `SELECT id, name FROM drive_nodes WHERE user_id = ? AND trashed_at = 0 AND id IN (${placeholders})`,
+  ).bind(user.id, ...nodeIds).all<{ id: number, name: string }>()
+  if (nodes.length !== nodeIds.length)
+    throw new ApiError(404, '部分选中的文件或文件夹不存在')
+
+  const ttl = Number(body.expiresIn ?? 7 * 86400)
+  if (!Number.isInteger(ttl) || ttl < 0 || ttl > 365 * 86400)
+    throw new ApiError(400, '有效期不正确')
+  const password = str(body.password, '访问密码', { max: 32 }).trim()
+  const passwordHash = password ? await hashPassword(password, pbkdf2Iterations(env)) : ''
+  const t = now()
+  const expiresAt = ttl > 0 ? t + ttl : 0
+
+  for (let i = 0; i < 6; i++) {
+    try {
+      const row = await env.DB.prepare(
+        `INSERT INTO drive_shares (code, user_id, node_id, password_hash, expires_at, downloads, created_at)
+         VALUES (?, ?, 0, ?, ?, 0, ?) RETURNING *`,
+      ).bind(shareUrlCode(), user.id, passwordHash, expiresAt, t).first<DriveShareRow>()
+      const stmts = nodeIds.map(nid =>
+        env.DB.prepare('INSERT OR IGNORE INTO drive_share_items (share_id, node_id) VALUES (?, ?)').bind(row!.id, nid),
+      )
+      for (let j = 0; j < stmts.length; j += 50)
+        await env.DB.batch(stmts.slice(j, j + 50))
+      return {
+        id: row!.id,
+        code: row!.code,
+        nodeId: 0,
+        nodeName: `批量分享 (${nodeIds.length} 项)`,
+        hasPassword: !!row!.password_hash,
+        expiresAt: row!.expires_at || null,
+        downloads: row!.downloads,
+        createdAt: row!.created_at,
+      }
+    }
+    catch (e) {
+      if (!isUniqueViolation(e))
+        throw e
+    }
+  }
+  throw new ApiError(500, '生成批量分享链接失败，请重试')
+}
+
 export async function listShares(req: Request, env: Env) {
   const user = await requireUser(req, env)
   const { results } = await env.DB.prepare(
-    `SELECT s.*, n.name AS node_name, n.is_dir AS node_is_dir
+    `SELECT s.*, n.name AS node_name, n.is_dir AS node_is_dir, n.trashed_at AS node_trashed_at,
+            (SELECT COUNT(*) FROM drive_share_items si WHERE si.share_id = s.id) AS batch_count
      FROM drive_shares s
-     JOIN drive_nodes n ON n.id = s.node_id
-     WHERE s.user_id = ? AND n.trashed_at = 0
+     LEFT JOIN drive_nodes n ON n.id = s.node_id
+     WHERE s.user_id = ? AND (s.node_id = 0 OR n.trashed_at = 0)
      ORDER BY s.created_at DESC`,
-  ).bind(user.id).all<DriveShareRow & { node_name: string, node_is_dir: number }>()
+  ).bind(user.id).all<DriveShareRow & { node_name: string | null, node_is_dir: number | null, batch_count: number }>()
   const t = now()
   return results
-    .filter(r => r.expires_at === 0 || r.expires_at > t)
+    .filter(r => (r.expires_at === 0 || r.expires_at > t) && (r.node_id > 0 || r.batch_count > 0))
     .map(r => ({
       id: r.id,
       code: r.code,
       nodeId: r.node_id,
-      nodeName: r.node_name,
-      isDir: !!r.node_is_dir,
+      nodeName: r.node_id === 0 ? `批量分享 (${r.batch_count} 项)` : (r.node_name || ''),
+      isDir: r.node_id === 0 ? true : !!r.node_is_dir,
       hasPassword: !!r.password_hash,
       expiresAt: r.expires_at || null,
       downloads: r.downloads,
@@ -1170,12 +1225,13 @@ async function resolveValidShare(req: Request, env: Env, code: string) {
   const share = await env.DB.prepare(
     `SELECT s.*, n.id AS root_id, n.is_dir, n.name, n.size, n.mime, n.trashed_at
      FROM drive_shares s
-     JOIN drive_nodes n ON n.id = s.node_id
+     LEFT JOIN drive_nodes n ON n.id = s.node_id
      WHERE s.code = ?`,
-  ).bind(norm).first<DriveShareRow & { root_id: number, is_dir: number, name: string, size: number, mime: string, trashed_at: number }>()
+  ).bind(norm).first<DriveShareRow & { root_id: number | null, is_dir: number | null, name: string | null, size: number | null, mime: string | null, trashed_at: number | null }>()
 
   const t = now()
-  if (!share || share.trashed_at > 0 || (share.expires_at > 0 && share.expires_at <= t))
+  const isBatch = share?.node_id === 0
+  if (!share || (!isBatch && (share.root_id === null || (share.trashed_at ?? 0) > 0)) || (share.expires_at > 0 && share.expires_at <= t))
     throw new ApiError(404, '分享不存在或已失效')
 
   if (share.password_hash) {
@@ -1196,7 +1252,13 @@ async function resolveValidShare(req: Request, env: Env, code: string) {
       throw new ApiError(403, '访问密码不正确')
     }
   }
-  return share
+  return {
+    ...share,
+    is_dir: isBatch ? 1 : (share.is_dir ?? 0),
+    name: isBatch ? '批量分享' : (share.name || ''),
+    size: share.size ?? 0,
+    mime: share.mime || 'application/octet-stream',
+  }
 }
 
 export async function getSharedDrive(req: Request, env: Env, params: Record<string, string>) {
@@ -1225,18 +1287,54 @@ export async function getSharedDrive(req: Request, env: Env, params: Record<stri
     }
   }
 
-  let targetDirId = share.node_id
-  if (folderId > 0 && folderId !== share.node_id) {
-    const subIds = await collectSubtreeIds(env, share.user_id, [share.node_id], 0)
-    if (!subIds.includes(folderId))
-      throw new ApiError(403, '无权访问该目录')
-    targetDirId = folderId
-  }
+  let results: DriveNodeRow[] = []
+  let breadcrumbs: { id: number, name: string }[] = []
 
-  const { results } = await env.DB.prepare(
-    `SELECT * FROM drive_nodes WHERE user_id = ? AND parent_id = ? AND trashed_at = 0
-     ORDER BY is_dir DESC, name COLLATE NOCASE ASC`,
-  ).bind(share.user_id, targetDirId).all<DriveNodeRow>()
+  if (share.node_id === 0) {
+    const { results: batchRoots } = await env.DB.prepare(
+      `SELECT n.* FROM drive_share_items si
+       JOIN drive_nodes n ON n.id = si.node_id
+       WHERE si.share_id = ? AND n.user_id = ? AND n.trashed_at = 0
+       ORDER BY n.is_dir DESC, n.name COLLATE NOCASE ASC`,
+    ).bind(share.id, share.user_id).all<DriveNodeRow>()
+
+    if (folderId > 0) {
+      const rootIds = batchRoots.map(r => r.id)
+      const subIds = await collectSubtreeIds(env, share.user_id, rootIds, 0)
+      if (!subIds.includes(folderId))
+        throw new ApiError(403, '无权访问该目录')
+      const subRes = await env.DB.prepare(
+        `SELECT * FROM drive_nodes WHERE user_id = ? AND parent_id = ? AND trashed_at = 0
+         ORDER BY is_dir DESC, name COLLATE NOCASE ASC`,
+      ).bind(share.user_id, folderId).all<DriveNodeRow>()
+      results = subRes.results
+      const allCrumbs = await buildBreadcrumbs(env, share.user_id, folderId, 0)
+      const rootSet = new Set(rootIds)
+      const startIdx = allCrumbs.findIndex(c => rootSet.has(c.id))
+      breadcrumbs = startIdx >= 0 ? allCrumbs.slice(startIdx) : allCrumbs
+    }
+    else {
+      results = batchRoots
+    }
+  }
+  else {
+    let targetDirId = share.node_id
+    if (folderId > 0 && folderId !== share.node_id) {
+      const subIds = await collectSubtreeIds(env, share.user_id, [share.node_id], 0)
+      if (!subIds.includes(folderId))
+        throw new ApiError(403, '无权访问该目录')
+      targetDirId = folderId
+    }
+
+    const res = await env.DB.prepare(
+      `SELECT * FROM drive_nodes WHERE user_id = ? AND parent_id = ? AND trashed_at = 0
+       ORDER BY is_dir DESC, name COLLATE NOCASE ASC`,
+    ).bind(share.user_id, targetDirId).all<DriveNodeRow>()
+    results = res.results
+    breadcrumbs = targetDirId === share.node_id
+      ? []
+      : await buildBreadcrumbs(env, share.user_id, targetDirId, share.node_id)
+  }
 
   const items = await Promise.all(results.map(async (r) => {
     const token = r.is_dir ? '' : await createDownloadToken(env, r.id, share.user_id, share.code)
@@ -1251,10 +1349,6 @@ export async function getSharedDrive(req: Request, env: Env, params: Record<stri
       previewPath: r.is_dir ? '' : `/api/shared/drive/${share.code}/download?nodeId=${r.id}&t=${encodeURIComponent(token)}&inline=1`,
     }
   }))
-
-  const breadcrumbs = targetDirId === share.node_id
-    ? []
-    : await buildBreadcrumbs(env, share.user_id, targetDirId, share.node_id)
 
   return {
     code: share.code,

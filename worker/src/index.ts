@@ -19,6 +19,8 @@ import * as files from './files'
 import * as hospital from './hospital'
 import * as images from './images'
 import { ApiError, fail, now, ok } from './lib'
+import * as movie from './movie'
+import * as music from './music'
 import * as network from './network'
 import * as notes from './notes'
 import * as notify from './notify'
@@ -257,9 +259,33 @@ route('POST', '/api/drive/nodes/:id/migrate', drive.migrateNodeStorage)
 route('GET', '/api/drive/nodes/:id/hf-versions', listHfFileVersions)
 route('POST', '/api/drive/nodes/:id/hf-restore', restoreHfFileVersion)
 route('POST', '/api/drive/nodes/:id/space-task', dispatchSpaceTask)
+
+route('GET', '/api/movie/sources', movie.listMovieSources)
+route('POST', '/api/movie/sources/import', movie.importMovieSources)
+route('PUT', '/api/movie/sources/:id', movie.toggleMovieSource)
+route('DELETE', '/api/movie/sources/:id', movie.deleteMovieSource)
+route('GET', '/api/movie/proxy', movie.movieProxy)
+route('GET', '/api/movie/pool', movie.listMoviePool)
+route('POST', '/api/movie/pool/sync', movie.syncMoviePoolEndpoint)
+route('GET', '/api/movie/history', movie.listMovieHistory)
+route('POST', '/api/movie/history', movie.saveMovieHistory)
+route('POST', '/api/movie/save-to-drive', movie.saveMovieToDrive)
+
+route('GET', '/api/music/sources', music.listMusicSources)
+route('POST', '/api/music/sources/import', music.importMusicSource)
+route('PUT', '/api/music/sources/:id', music.toggleMusicSource)
+route('DELETE', '/api/music/sources/:id', music.deleteMusicSource)
+route('POST', '/api/music/proxy', music.musicProxy)
+route('GET', '/api/music/pool', music.listMusicPool)
+route('POST', '/api/music/pool/sync', music.syncMusicPoolEndpoint)
+route('GET', '/api/music/playlists', music.listMusicPlaylists)
+route('POST', '/api/music/playlists/import', music.importMusicPlaylists)
+route('DELETE', '/api/music/playlists/:id', music.deleteMusicPlaylist)
+route('POST', '/api/music/save-to-drive', music.saveMusicToDrive)
 route('GET', '/api/drive/raw/:id', drive.downloadRaw)
 route('HEAD', '/api/drive/raw/:id', drive.downloadRaw)
 route('GET', '/api/drive/shares', drive.listShares)
+route('POST', '/api/drive/shares/batch', drive.createBatchShare)
 route('POST', '/api/drive/nodes/:id/share', drive.createShare)
 route('DELETE', '/api/drive/shares/:id', drive.deleteShare)
 route('GET', '/api/drive/webdav', drive.listWebdavTokens)
@@ -320,6 +346,8 @@ async function cleanup(env: Env) {
   await webshell.cleanupWebshell(env)
   await runR2ColdMigration(env, false).catch(e => console.error('冷迁移异常:', e))
   await runD1Backup(env, false).catch(e => console.error('D1 备份异常:', e))
+  await movie.syncAndProbeMoviePool(env, false).catch(e => console.error('影视源测活异常:', e))
+  await music.syncAndProbeMusicPool(env, false).catch(e => console.error('音源测活异常:', e))
   await env.DB.batch([
     env.DB.prepare('DELETE FROM pastes WHERE expires_at > 0 AND expires_at <= ?').bind(t),
     env.DB.prepare('DELETE FROM rate_limits WHERE reset_at <= ?').bind(t),

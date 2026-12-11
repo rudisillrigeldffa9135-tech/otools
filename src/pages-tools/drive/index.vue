@@ -519,10 +519,21 @@ async function downloadNode(node: IDriveNode) {
 
 const shareOpen = ref(false)
 const shareTarget = ref<IDriveNode | null>(null)
+const shareTargets = ref<IDriveNode[]>([])
 const webdavOpen = ref(false)
 
 function openShare(node: IDriveNode | null) {
+  shareTargets.value = []
   shareTarget.value = node
+  shareOpen.value = true
+}
+
+function openBatchShare() {
+  const list = items.value.filter(i => selectedIds.has(i.id))
+  if (!list.length)
+    return
+  shareTarget.value = null
+  shareTargets.value = list
   shareOpen.value = true
 }
 
@@ -690,6 +701,9 @@ function openNodeActions(node: IDriveNode) {
           </text>
           <view class="flex-1" />
           <template v-if="!trashedMode">
+            <wd-button size="small" type="info" plain @click="openBatchShare">
+              批量分享
+            </wd-button>
             <wd-button size="small" type="info" plain @click="openPicker('move', [...selectedIds])">
               移动
             </wd-button>
@@ -966,7 +980,7 @@ function openNodeActions(node: IDriveNode) {
       @next="stepPreview(1)"
     />
 
-    <drive-share-modal v-model="shareOpen" :target="shareTarget" />
+    <drive-share-modal v-model="shareOpen" :target="shareTarget" :targets="shareTargets" />
 
     <drive-webdav
       v-model="webdavOpen"

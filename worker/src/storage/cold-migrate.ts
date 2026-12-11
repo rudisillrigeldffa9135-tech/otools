@@ -76,7 +76,7 @@ export async function runR2ColdMigration(env: Env, force = false): Promise<ColdM
     if (!obj || !obj.body)
       continue
     const newKey = driveObjectKey(node.user_id)
-    const newRef = await storagePut(env, target, newKey, obj.body, { mime: node.mime })
+    const newRef = await storagePut(env, target, newKey, obj.body, { mime: node.mime, fileName: node.name })
     try {
       await env.DB.prepare(
         `UPDATE drive_nodes SET r2_key = ?, storage_provider = ?, storage_meta = ?, updated_at = ?

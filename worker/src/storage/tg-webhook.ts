@@ -5,6 +5,7 @@ import { encryptJson } from '../crypto'
 import { createDirNode, driveObjectKey, sanitizeDriveName, sanitizeMime } from '../drive'
 import { ApiError, now } from '../lib'
 import { parseTarget } from '../shortlink'
+import { getSiteConfig } from '../site'
 import { getStorageConfig } from './config'
 import { resolveTargetProvider, storageDelete, storagePut } from './router'
 import { tgGetFileUrl } from './tg'
@@ -91,7 +92,7 @@ export async function handleTgWebhook(req: Request, env: Env) {
   }
 
   const userId = cfg.tgOwnerUserId || 1
-  const text = (msg.text || '').trim()
+  const text = (msg.text || '').trim().replace(/^\/(\w+)@\w+/, '/$1')
 
   // 1. 媒体/文件消息：存入轻网盘 /TG收集箱
   const media = msg.document || msg.video || msg.audio || (msg.photo?.length ? msg.photo[msg.photo.length - 1] : null)
@@ -121,7 +122,7 @@ export async function handleTgWebhook(req: Request, env: Env) {
     const folderId = await ensureInboxFolder(env, userId)
     const { provider } = await resolveTargetProvider(env, buf.byteLength)
     const key = driveObjectKey(userId)
-    const ref = await storagePut(env, provider, key, buf, { mime })
+    const ref = await storagePut(env, provider, key, buf, { mime, fileName: safeName })
     const t = now()
     try {
       await env.DB.prepare(
@@ -207,15 +208,19 @@ export async function handleTgWebhook(req: Request, env: Env) {
   return { ok: true }
 }
 
-/** 管理员一键向 Telegram 注册当前域名的 Bot Webhook */
+/** 管理员一键向 Telegram 注册 Bot Webhook（若已配置免 Access 的外链域名则自动绑定到外链域名） */
 export async function registerTgWebhook(req: Request, env: Env) {
   const cfg = await getStorageConfig(env)
   if (!cfg.tgBotToken)
     throw new ApiError(400, '请先填写并保存 Telegram Bot Token')
+  if (!cfg.tgWebhookEnabled)
+    throw new ApiError(400, '请先打开「Bot Webhook」开关并点击「保存全部存储与联动配置」')
   if (!cfg.tgWebhookSecret)
     throw new ApiError(400, '请先保存一次存储配置以生成 Webhook 密钥')
 
-  const webhookUrl = `${new URL(req.url).origin}/api/tg/webhook`
+  const siteCfg = await getSiteConfig(env)
+  const baseOrigin = siteCfg.shareOrigin || new URL(req.url).origin
+  const webhookUrl = `${baseOrigin}/api/tg/webhook`
   const res = await fetch(`${TG_API_BASE}/bot${cfg.tgBotToken}/setWebhook`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

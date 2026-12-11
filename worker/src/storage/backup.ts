@@ -122,7 +122,7 @@ export async function runD1Backup(env: Env, force = false): Promise<BackupStatus
 
     if (hasTg) {
       try {
-        await tgSendChunk(cfg, snap.bytes, filename)
+        await tgSendChunk(cfg, snap.bytes, filename, `🗄️ D1 数据库加密备份 (${snap.tableCount} 表 / ${snap.totalRows} 条)`)
         targets.push('tg')
       }
       catch (e) {

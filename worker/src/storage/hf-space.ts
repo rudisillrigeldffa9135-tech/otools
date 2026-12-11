@@ -77,7 +77,7 @@ export async function handleSpaceCallback(req: Request, env: Env) {
   const buf = new Uint8Array(await file.arrayBuffer())
   const { provider } = await resolveTargetProvider(env, buf.byteLength)
   const key = driveObjectKey(userId)
-  const ref = await storagePut(env, provider, key, buf, { mime })
+  const ref = await storagePut(env, provider, key, buf, { mime, fileName: safeName })
   const t = now()
   try {
     await env.DB.prepare(

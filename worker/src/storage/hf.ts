@@ -41,7 +41,7 @@ export async function hfPut(
   cfg: StorageConfig,
   key: string,
   body: ReadableStream<Uint8Array> | ArrayBuffer | Uint8Array | Blob,
-  opts: { mime: string },
+  opts: { mime: string, fileName?: string },
 ): Promise<StorageObjectRef> {
   if (!cfg.hfEnabled || !cfg.hfToken || !cfg.hfRepo)
     throw new ApiError(503, 'Hugging Face 存储未配置或未启用')
@@ -49,6 +49,14 @@ export async function hfPut(
   const repo = parseHfRepo(cfg.hfRepo)
   if (repo.kind === 'buckets')
     throw new ApiError(400, '当前 Worker 直传模式请使用 Private Dataset 仓库（如 datasets/用户名/仓库名）')
+
+  let targetKey = key
+  if (opts.fileName) {
+    // eslint-disable-next-line no-control-regex
+    const safeName = opts.fileName.replace(/^.*[\\/]/, '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 120)
+    if (safeName && !targetKey.endsWith(safeName))
+      targetKey = `${targetKey}_${safeName}`
+  }
 
   const buf = body instanceof Uint8Array
     ? body
@@ -152,8 +160,8 @@ export async function hfPut(
 
   // 3. Commit API 将 LFS 指针写入仓库目录
   const ndjson = [
-    JSON.stringify({ key: 'header', value: { summary: `Upload ${key}` } }),
-    JSON.stringify({ key: 'lfsFile', value: { path: key, algo: 'sha256', oid, size } }),
+    JSON.stringify({ key: 'header', value: { summary: `Upload ${targetKey}` } }),
+    JSON.stringify({ key: 'lfsFile', value: { path: targetKey, algo: 'sha256', oid, size } }),
   ].join('\n')
 
   const commitRes = await fetch(`https://huggingface.co/api/datasets/${repo.fullId}/commit/main`, {
@@ -168,7 +176,7 @@ export async function hfPut(
 
   return {
     provider: 'hf',
-    key,
+    key: targetKey,
     meta: JSON.stringify({ repo: `datasets/${repo.fullId}`, oid, size }),
   }
 }

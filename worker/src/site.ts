@@ -183,8 +183,10 @@ const SHARE_API_PATTERNS = [
   /^\/api\/cal\/[^/]+$/,
 ]
 
-/** 外链域名白名单：仅允许只读公开外链、公开提取接口与静态资源 */
+/** 外链域名白名单：仅允许只读公开外链、公开提取接口、静态资源及带密钥校验的外部 Webhook 回调 */
 export function isAllowedOnShareHost(method: string, pathname: string) {
+  if (method === 'POST' && (pathname === '/api/tg/webhook' || pathname === '/api/storage/space-callback'))
+    return true
   if (method !== 'GET' && method !== 'HEAD')
     return false
   if (pathname === '/api' || pathname.startsWith('/api/'))

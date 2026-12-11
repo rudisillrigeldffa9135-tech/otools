@@ -84,14 +84,14 @@ export async function storagePut(
   provider: StorageProviderId,
   key: string,
   body: ReadableStream<Uint8Array> | ArrayBuffer | Uint8Array | Blob,
-  opts: { mime: string },
+  opts: { mime: string, fileName?: string },
 ): Promise<StorageObjectRef> {
   if (provider === 'r2')
     return r2Put(env, key, body, opts)
   const cfg = await getStorageConfig(env)
   if (provider === 'hf')
     return hfPut(cfg, key, body, opts)
-  return tgPut(env, cfg, key, body)
+  return tgPut(env, cfg, key, body, opts)
 }
 
 export async function storageGet(
