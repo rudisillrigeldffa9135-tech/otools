@@ -134,30 +134,49 @@ export async function decodeTvboxRaw(rawInput: string): Promise<string> {
   return out.replace(/,\s*([}\]])/g, '$1').trim()
 }
 
+function resolveRelativeHttpUrl(raw: string, baseUrl?: string): string {
+  const s = raw.trim()
+  if (!s)
+    return ''
+  if (/^https?:\/\//i.test(s))
+    return s
+  if (baseUrl && (s.startsWith('./') || s.startsWith('../') || s.startsWith('/'))) {
+    try {
+      return new URL(s, baseUrl).toString()
+    }
+    catch {}
+  }
+  return s
+}
+
 /** 完整解析 TVBox 单仓 / 多仓 JSON（含 sites、parses、lives、urls） */
-export async function extractTvboxBundle(rawText: string): Promise<ParsedTvboxBundle> {
+export async function extractTvboxBundle(rawText: string, baseUrl?: string): Promise<ParsedTvboxBundle & { skippedSpiderCount: number }> {
   const cleaned = await decodeTvboxRaw(rawText)
   let parsed: any
   try {
     parsed = JSON.parse(cleaned)
   }
   catch {
-    return { sites: [], parses: [], lives: [], urls: [] }
+    return { sites: [], parses: [], lives: [], urls: [], skippedSpiderCount: 0 }
   }
 
   const sites: ParsedTvboxSite[] = []
   const seenSites = new Set<string>()
   const rawSites = Array.isArray(parsed?.sites) ? parsed.sites : (Array.isArray(parsed) ? parsed : [])
+  let skippedSpiderCount = 0
 
   for (const s of rawSites) {
     if (!s || typeof s !== 'object')
       continue
-    const api = String(s.api || '').trim()
-    if (!/^https?:\/\/.+/.test(api))
+    const api = resolveRelativeHttpUrl(String(s.api || ''), baseUrl)
+    if (!/^https?:\/\/.+/.test(api)) {
+      if (String(s.api || '').startsWith('csp_'))
+        skippedSpiderCount++
       continue
+    }
     const t = s.type
     const numType = t === 'cms' ? 1 : Number(t)
-    const isSupported = numType === 0 || numType === 1 || numType === 4 || /\/provide\/vod/i.test(api)
+    const isSupported = numType === 0 || numType === 1 || numType === 4 || (numType === 3 && /^https?:\/\/.+/.test(api)) || /\/provide\/vod/i.test(api)
     if (!isSupported || seenSites.has(api))
       continue
     seenSites.add(api)
@@ -172,11 +191,12 @@ export async function extractTvboxBundle(rawText: string): Promise<ParsedTvboxBu
   const parses: ParsedTvboxParse[] = []
   if (Array.isArray(parsed?.parses)) {
     for (const p of parsed.parses) {
-      if (p && typeof p === 'object' && /^https?:\/\/.+/.test(String(p.url || ''))) {
+      const pUrl = resolveRelativeHttpUrl(String(p?.url || ''), baseUrl)
+      if (p && typeof p === 'object' && /^https?:\/\/.+/.test(pUrl)) {
         parses.push({
           name: String(p.name || '解析').slice(0, 40),
           type: Number(p.type || 0),
-          url: String(p.url).trim(),
+          url: pUrl,
         })
       }
     }
@@ -185,10 +205,11 @@ export async function extractTvboxBundle(rawText: string): Promise<ParsedTvboxBu
   const lives: ParsedTvboxLive[] = []
   if (Array.isArray(parsed?.lives)) {
     for (const l of parsed.lives) {
-      if (l && typeof l === 'object' && /^https?:\/\/.+/.test(String(l.url || ''))) {
+      const lUrl = resolveRelativeHttpUrl(String(l?.url || ''), baseUrl)
+      if (l && typeof l === 'object' && /^https?:\/\/.+/.test(lUrl)) {
         lives.push({
           name: String(l.name || '电视直播').slice(0, 40),
-          url: String(l.url).trim(),
+          url: lUrl,
         })
       }
     }
@@ -197,12 +218,13 @@ export async function extractTvboxBundle(rawText: string): Promise<ParsedTvboxBu
   const urls: Array<{ name: string, url: string }> = []
   if (Array.isArray(parsed?.urls)) {
     for (const u of parsed.urls) {
-      if (u && typeof u === 'object' && /^https?:\/\/.+/.test(String(u.url || '')))
-        urls.push({ name: String(u.name || '子仓').slice(0, 40), url: String(u.url).trim() })
+      const subUrl = resolveRelativeHttpUrl(String(u?.url || ''), baseUrl)
+      if (u && typeof u === 'object' && /^https?:\/\/.+/.test(subUrl))
+        urls.push({ name: String(u.name || '子仓').slice(0, 40), url: subUrl })
     }
   }
 
-  return { sites, parses, lives, urls }
+  return { sites, parses, lives, urls, skippedSpiderCount }
 }
 
 /** 兼容同步调用：提取明文 TVBox 站点 */
@@ -296,6 +318,7 @@ export async function importMovieSources(req: Request, env: Env) {
   let candidates: ParsedTvboxSite[] = []
   let lives: ParsedTvboxLive[] = []
   let parses: ParsedTvboxParse[] = []
+  let skippedSpiderCount = 0
 
   if (mode === 'cms' || (/^https?:\/\//i.test(raw) && /\/provide\/vod/i.test(raw))) {
     assertSafeHttpUrl(raw, '影视源接口')
@@ -315,9 +338,10 @@ export async function importMovieSources(req: Request, env: Env) {
     if (!res.ok)
       throw new ApiError(502, `拉取 TVBox 订阅失败（HTTP ${res.status}）`)
     const text = await res.text()
-    const bundle = await extractTvboxBundle(text)
+    const bundle = await extractTvboxBundle(text, url.toString())
     lives = bundle.lives
     parses = bundle.parses
+    skippedSpiderCount = bundle.skippedSpiderCount
 
     if (bundle.urls.length) {
       for (const item of bundle.urls.slice(0, 5)) {
@@ -325,10 +349,11 @@ export async function importMovieSources(req: Request, env: Env) {
           assertSafeHttpUrl(item.url)
           const subRes = await fetch(item.url, { headers: { 'User-Agent': 'okhttp/4.12.0' }, signal: AbortSignal.timeout(6000) })
           if (subRes.ok) {
-            const subBundle = await extractTvboxBundle(await subRes.text())
+            const subBundle = await extractTvboxBundle(await subRes.text(), item.url)
             candidates.push(...subBundle.sites)
             lives.push(...subBundle.lives)
             parses.push(...subBundle.parses)
+            skippedSpiderCount += subBundle.skippedSpiderCount
           }
         }
         catch {}
@@ -343,10 +368,14 @@ export async function importMovieSources(req: Request, env: Env) {
     candidates = bundle.sites
     lives = bundle.lives
     parses = bundle.parses
+    skippedSpiderCount = bundle.skippedSpiderCount
   }
 
-  if (!candidates.length && !lives.length)
+  if (!candidates.length && !lives.length) {
+    if (skippedSpiderCount > 0)
+      throw new ApiError(400, `该配置仅包含 ${skippedSpiderCount} 个安卓端专用的 csp_ JAR 爬虫源，网页/Worker 端暂不支持运行 JAR 字节码，请导入 CMS / T4 / 直播源`)
     throw new ApiError(400, '未解析到可用的 TVBox / 苹果 CMS / T4 影视源或直播源')
+  }
 
   const t = now()
   let added = 0

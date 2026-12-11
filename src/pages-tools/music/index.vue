@@ -57,6 +57,8 @@ const playMode = ref<PlayMode>('order')
 const quality = ref<'128k' | '320k' | 'flac'>('320k')
 const resolving = ref(false)
 const playerExpanded = ref(false)
+const playerFullscreen = ref(false)
+const selectedSourceId = ref<number>(0)
 const drawerTab = ref<'lyric' | 'queue'>('lyric')
 const audioMeta = ref<ParsedAudioMeta>({ lrcLines: [] })
 const onlineLyrics = ref<Array<{ time: number, text: string }>>([])
@@ -208,7 +210,11 @@ async function playSong(song: ILxSong, queueContext?: ILxSong[]) {
   try {
     let resolvedUrl = ''
     let lastErr = ''
-    for (const src of enabledSources.value) {
+    const orderedSources = selectedSourceId.value
+      ? enabledSources.value.filter(s => s.id === selectedSourceId.value)
+      : enabledSources.value
+    const targets = orderedSources.length ? orderedSources : enabledSources.value
+    for (const src of targets) {
       try {
         const res = await resolveMusicUrlInSandbox(src.script, song, quality.value)
         resolvedUrl = res?.url || ''
@@ -508,6 +514,27 @@ function sourceTagLabel(s: string) {
             {{ searching ? '搜索中' : '搜索' }}
           </view>
         </view>
+        <scroll-view v-if="enabledSources.length" scroll-x class="whitespace-nowrap">
+          <view class="inline-flex items-center gap-1">
+            <text class="text-[10px] text-slate-400">音源:</text>
+            <view
+              class="rounded-full px-2 py-0.5 text-[10px]"
+              :class="selectedSourceId === 0 ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'"
+              @click="selectedSourceId = 0"
+            >
+              自动轮询
+            </view>
+            <view
+              v-for="es in enabledSources"
+              :key="es.id"
+              class="rounded-full px-2 py-0.5 text-[10px]"
+              :class="selectedSourceId === es.id ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'"
+              @click="selectedSourceId = es.id"
+            >
+              {{ es.name }}
+            </view>
+          </view>
+        </scroll-view>
       </view>
 
       <!-- 搜索结果 -->
@@ -803,10 +830,11 @@ function sourceTagLabel(s: string) {
       </view>
     </view>
 
-    <!-- 底部 LX 风格迷你播放条 & 可展开歌词/队列面板 -->
+    <!-- 底部 LX 风格迷你播放条 & 可展开/全屏歌词/队列面板 -->
     <view
       v-if="currentSong"
       class="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-slate-800 dark:bg-slate-900/95"
+      :class="playerFullscreen ? 'top-0 z-50 flex flex-col justify-between py-4' : ''"
     >
       <!-- 展开的歌词 / 队列 / 音质面板 -->
       <view v-if="playerExpanded" class="mb-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
@@ -848,7 +876,12 @@ function sourceTagLabel(s: string) {
         </view>
 
         <!-- 歌词滚动区 -->
-        <scroll-view v-if="drawerTab === 'lyric'" scroll-y class="h-44 rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60">
+        <scroll-view
+          v-if="drawerTab === 'lyric'"
+          scroll-y
+          class="rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60"
+          :class="playerFullscreen ? 'h-[58vh]' : 'h-44'"
+        >
           <view v-if="!displayLrcLines.length" class="py-12 text-xs text-slate-400">
             暂无同步歌词
           </view>
@@ -866,7 +899,12 @@ function sourceTagLabel(s: string) {
         </scroll-view>
 
         <!-- 播放队列 -->
-        <scroll-view v-else scroll-y class="h-44 rounded-xl bg-slate-50 p-2 dark:bg-slate-950/60">
+        <scroll-view
+          v-else
+          scroll-y
+          class="rounded-xl bg-slate-50 p-2 dark:bg-slate-950/60"
+          :class="playerFullscreen ? 'h-[58vh]' : 'h-44'"
+        >
           <view
             v-for="(qSong, qIdx) in playQueue"
             :key="`${qSong.source}-${qSong.id}-${qIdx}`"
@@ -910,8 +948,14 @@ function sourceTagLabel(s: string) {
           <view class="rounded-full bg-slate-100 px-2 py-1 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300" @click="playNext(1)">
             下一首
           </view>
-          <view class="rounded-full bg-emerald-50 px-2 py-1 text-[10px] text-emerald-600 dark:bg-emerald-950/60" @click="playerExpanded = !playerExpanded">
+          <view class="rounded-full bg-emerald-50 px-2 py-1 text-[10px] text-emerald-600 dark:bg-emerald-950/60" @click="playerExpanded = !playerExpanded; if (!playerExpanded) playerFullscreen = false">
             {{ playerExpanded ? '收起' : '词/列' }}
+          </view>
+          <view
+            class="rounded-full bg-slate-900 px-2 py-1 text-[10px] text-white dark:bg-slate-700"
+            @click="playerFullscreen = !playerFullscreen; if (playerFullscreen) playerExpanded = true"
+          >
+            {{ playerFullscreen ? '退出全屏' : '全屏' }}
           </view>
         </view>
       </view>

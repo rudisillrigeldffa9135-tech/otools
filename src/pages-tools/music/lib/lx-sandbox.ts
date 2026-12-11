@@ -140,6 +140,7 @@ export function resolveMusicUrlInSandbox(
       reject(new Error(err.message || '音源沙箱异常'))
     }
 
-    worker.postMessage({ type: 'run', script, song, quality })
+    const plainSong = JSON.parse(JSON.stringify(song))
+    worker.postMessage({ type: 'run', script: String(script), song: plainSong, quality })
   })
 }

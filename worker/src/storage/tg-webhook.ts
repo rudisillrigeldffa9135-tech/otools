@@ -1,6 +1,6 @@
 import type { DriveNodeRow } from '../drive'
 import type { Env } from '../lib'
-import { derivePreview, deriveTitle } from '../../../src/pages-tools/notes/note-text'
+import { deriveTitle } from '../../../src/pages-tools/notes/note-text'
 import { encryptJson } from '../crypto'
 import { createDirNode, driveObjectKey, sanitizeDriveName, sanitizeMime } from '../drive'
 import { ApiError, now } from '../lib'
@@ -161,51 +161,55 @@ export async function handleTgWebhook(req: Request, env: Env) {
   }
 
   // 2. /short <URL>
-  if (/^\/(?:short|s)\s+/i.test(text)) {
-    const rawUrl = text.replace(/^\/(?:short|s)\s+/i, '').trim()
-    try {
-      const target = parseTarget(rawUrl, new URL(req.url).host)
-      const code = randomShortCode()
+  try {
+    if (/^\/(?:short|s)\s+/i.test(text)) {
+      const rawUrl = text.replace(/^\/(?:short|s)\s+/i, '').trim()
+      try {
+        const target = parseTarget(rawUrl, new URL(req.url).host)
+        const code = randomShortCode()
+        const t = now()
+        await env.DB.prepare(
+          'INSERT INTO short_links (user_id, code, url, title, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)',
+        ).bind(userId, code, target, '', t, t).run()
+        const shortUrl = `${new URL(req.url).origin}/s/${code}`
+        await replyTg(cfg.tgBotToken, msg.chat.id, `短链已生成：${shortUrl}`, msg.message_id)
+      }
+      catch (e) {
+        await replyTg(cfg.tgBotToken, msg.chat.id, `生成短链失败：${e instanceof Error ? e.message : '格式错误'}`, msg.message_id)
+      }
+      return { ok: true }
+    }
+
+    // 3. /todo <内容> 或 待办: <内容>
+    if (/^(?:\/todo\s+|todo[:：]\s*|待办[:：]\s*)/i.test(text)) {
+      const title = text.replace(/^(?:\/todo\s+|todo[:：]\s*|待办[:：]\s*)/i, '').trim().slice(0, 500)
+      if (!title)
+        return { ok: true }
+      const encrypted = await encryptJson(env.VAULT_KEY, userId, { title, note: '', subtasks: [], tags: ['TG'] })
       const t = now()
       await env.DB.prepare(
-        'INSERT INTO links (user_id, code, url, title, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)',
-      ).bind(userId, code, target, '', t, t).run()
-      const shortUrl = `${new URL(req.url).origin}/s/${code}`
-      await replyTg(cfg.tgBotToken, msg.chat.id, `短链已生成：${shortUrl}`, msg.message_id)
-    }
-    catch (e) {
-      await replyTg(cfg.tgBotToken, msg.chat.id, `生成短链失败：${e instanceof Error ? e.message : '格式错误'}`, msg.message_id)
-    }
-    return { ok: true }
-  }
-
-  // 3. /todo <内容> 或 待办: <内容>
-  if (/^(?:\/todo\s+|todo[:：]\s*|待办[:：]\s*)/i.test(text)) {
-    const title = text.replace(/^(?:\/todo\s+|todo[:：]\s*|待办[:：]\s*)/i, '').trim().slice(0, 500)
-    if (!title)
+        `INSERT INTO todos (user_id, key_owner_id, data, priority, tz_offset, sort, created_at, updated_at)
+         VALUES (?, ?, ?, 0, 480, ?, ?, ?)`,
+      ).bind(userId, userId, encrypted, t, t, t).run()
+      await replyTg(cfg.tgBotToken, msg.chat.id, `已添加待办：${title}`, msg.message_id)
       return { ok: true }
-    const encrypted = await encryptJson(env.VAULT_KEY, userId, { title, note: '', subtasks: [], tags: ['TG'] })
-    const t = now()
-    await env.DB.prepare(
-      `INSERT INTO todos (user_id, key_owner_id, data, priority, tz_offset, sort, created_at, updated_at)
-       VALUES (?, ?, ?, 0, 480, ?, ?, ?)`,
-    ).bind(userId, userId, encrypted, t, t, t).run()
-    await replyTg(cfg.tgBotToken, msg.chat.id, `已添加待办：${title}`, msg.message_id)
-    return { ok: true }
-  }
+    }
 
-  // 4. /note <内容> 或默认纯文本 -> 加密便签
-  const content = text.replace(/^\/note\s+/i, '').trim()
-  if (content) {
-    const title = deriveTitle(content)
-    const preview = derivePreview(content)
-    const encrypted = await encryptJson(env.VAULT_KEY, userId, { title, content })
-    const bytes = new TextEncoder().encode(encrypted).byteLength
-    const t = now()
-    await env.DB.prepare(
-      'INSERT INTO notes (user_id, data, size, preview, pinned, version, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 1, ?, ?)',
-    ).bind(userId, encrypted, bytes, preview ? preview.slice(0, 120) : '', t, t).run()
-    await replyTg(cfg.tgBotToken, msg.chat.id, `已保存为加密便签：「${title || '无标题'}」`, msg.message_id)
+    // 4. /note <内容> 或默认纯文本 -> 加密便签
+    const content = text.replace(/^\/note\s+/i, '').trim()
+    if (content) {
+      const title = deriveTitle(content)
+      const encrypted = await encryptJson(env.VAULT_KEY, userId, { title, content })
+      const t = now()
+      await env.DB.prepare(
+        'INSERT INTO notes (user_id, data, size, pinned, version, created_at, updated_at) VALUES (?, ?, ?, 0, 1, ?, ?)',
+      ).bind(userId, encrypted, content.length, t, t).run()
+      await replyTg(cfg.tgBotToken, msg.chat.id, `已保存为加密便签：「${title || '无标题'}」`, msg.message_id)
+    }
+  }
+  catch (e) {
+    console.error('TG webhook command error:', e)
+    await replyTg(cfg.tgBotToken, msg.chat.id, `处理失败：${e instanceof Error ? e.message : '内部错误'}`, msg.message_id)
   }
 
   return { ok: true }

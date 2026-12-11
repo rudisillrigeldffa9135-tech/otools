@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import type { ICmsVodItem, IMovieHistoryItem, IMoviePoolItem, IMovieSource } from '@/api/movie'
+import Hls from 'hls.js'
 import {
   deleteMovieSource,
   fetchLiveChannels,
@@ -50,6 +51,7 @@ const currentVod = ref<(ICmsVodItem & { _apiUrl: string }) | null>(null)
 const playGroups = ref<Array<{ from: string, episodes: Array<{ name: string, url: string }> }>>([])
 const activeGroupIdx = ref(0)
 const activeEpIdx = ref(0)
+const VIDEO_TAG = 'video'
 const videoRef = ref<HTMLVideoElement | null>(null)
 let hlsInstance: { destroy: () => void } | null = null
 
@@ -142,7 +144,10 @@ function parsePlayUrls(fromStr = '', urlStr = '') {
   return groups.map((g, idx) => {
     const episodes = g.split('#').map((item) => {
       const [epName, epUrl] = item.includes('$') ? item.split('$') : ['正片', item]
-      return { name: (epName || '正片').trim(), url: (epUrl || '').trim() }
+      let url = (epUrl || '').trim()
+      if (url.startsWith('//'))
+        url = `https:${url}`
+      return { name: (epName || '正片').trim(), url }
     }).filter(e => /^https?:\/\/.+/.test(e.url))
     return { from: froms[idx] || `线路 ${idx + 1}`, episodes }
   }).filter(g => g.episodes.length > 0)
@@ -186,15 +191,17 @@ async function playEpisode(gIdx: number, eIdx: number) {
   if (!ep || !vod)
     return
 
-  saveMovieHistory({
-    sourceId: activeSourceId.value,
-    apiUrl: vod._apiUrl,
-    vodId: String(vod.vod_id),
-    vodName: vod.vod_name,
-    vodPic: vod.vod_pic || '',
-    episodeName: ep.name,
-    episodeUrl: ep.url,
-  }).catch(() => {})
+  if (vod._apiUrl) {
+    saveMovieHistory({
+      sourceId: activeSourceId.value,
+      apiUrl: vod._apiUrl,
+      vodId: String(vod.vod_id),
+      vodName: vod.vod_name,
+      vodPic: vod.vod_pic || '',
+      episodeName: ep.name,
+      episodeUrl: ep.url,
+    }).catch(() => {})
+  }
 
   // #ifdef H5
   await nextTick()
@@ -206,19 +213,23 @@ async function playEpisode(gIdx: number, eIdx: number) {
     hlsInstance = null
   }
   if (/\.m3u8(?:\?|$)/i.test(ep.url)) {
-    const { default: Hls } = await import('hls.js')
     if (Hls.isSupported()) {
       const hls = new Hls()
       hls.loadSource(ep.url)
       hls.attachMedia(video)
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        video.play().catch(() => {})
+      })
       hlsInstance = hls
     }
     else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = ep.url
+      video.play().catch(() => {})
     }
   }
   else {
     video.src = ep.url
+    video.play().catch(() => {})
   }
   // #endif
 }
@@ -253,9 +264,13 @@ async function handleImport() {
 }
 
 async function loadLiveList(url: string) {
+  if (!url.trim())
+    return toast('请输入直播源地址')
   loadingLive.value = true
   try {
     liveChannels.value = await fetchLiveChannels(url)
+    if (!liveChannels.value.length)
+      toast('未在该直播源中解析到频道')
   }
   finally {
     loadingLive.value = false
@@ -571,7 +586,15 @@ async function handleSaveToDrive() {
         </view>
         <template v-else>
           <!-- #ifdef H5 -->
-          <video ref="videoRef" controls autoplay playsinline class="max-h-[48vh] w-full rounded-10px bg-black" />
+          <component
+            :is="VIDEO_TAG"
+            ref="videoRef"
+            controls
+            autoplay
+            playsinline
+            class="max-h-[48vh] w-full rounded-10px bg-black"
+            @error="toast('视频加载失败（可能存在跨域或防盗链限制，请复制地址使用外部播放器）')"
+          />
           <!-- #endif -->
           <!-- #ifndef H5 -->
           <view class="rounded-10px bg-[var(--ot-fill)] p-3 text-12px text-muted">
