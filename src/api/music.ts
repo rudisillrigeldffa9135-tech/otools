@@ -58,8 +58,8 @@ export function deleteMusicSource(id: number) {
   return http.delete<null>(`/music/sources/${id}`)
 }
 
-export function proxyMusicRequest(payload: { url: string, method?: string, headers?: Record<string, string>, body?: unknown }) {
-  return http.post<{ statusCode: number, body: unknown, rawBody: string }>('/music/proxy', payload)
+export function proxyMusicRequest(payload: { url: string, method?: string, headers?: Record<string, string>, body?: unknown, isForm?: boolean }) {
+  return http.post<{ statusCode: number, headers?: Record<string, string>, body: unknown, rawBody: string }>('/music/proxy', payload)
 }
 
 export function listMusicPool() {

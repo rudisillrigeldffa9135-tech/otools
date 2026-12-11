@@ -110,13 +110,31 @@ export async function musicProxy(req: Request, env: Env) {
   if (!headers.has('User-Agent'))
     headers.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36')
 
+  let reqBody: string | undefined
+  if (method === 'POST' && body.body !== undefined) {
+    if (typeof body.body === 'string') {
+      reqBody = body.body
+    }
+    else if (body.isForm && body.body && typeof body.body === 'object') {
+      const params = new URLSearchParams()
+      for (const [k, v] of Object.entries(body.body as Record<string, unknown>))
+        params.append(k, String(v ?? ''))
+      reqBody = params.toString()
+      if (!headers.has('Content-Type'))
+        headers.set('Content-Type', 'application/x-www-form-urlencoded')
+    }
+    else {
+      reqBody = JSON.stringify(body.body)
+      if (!headers.has('Content-Type'))
+        headers.set('Content-Type', 'application/json')
+    }
+  }
+
   const res = await fetch(target.toString(), {
     method,
     headers,
-    body: method === 'POST' && body.body !== undefined
-      ? (typeof body.body === 'string' ? body.body : JSON.stringify(body.body))
-      : undefined,
-    signal: AbortSignal.timeout(10000),
+    body: reqBody,
+    signal: AbortSignal.timeout(12000),
   })
 
   const text = await res.text()
@@ -128,6 +146,7 @@ export async function musicProxy(req: Request, env: Env) {
 
   return {
     statusCode: res.status,
+    headers: Object.fromEntries(res.headers.entries()),
     body: parsedBody,
     rawBody: text,
   }
