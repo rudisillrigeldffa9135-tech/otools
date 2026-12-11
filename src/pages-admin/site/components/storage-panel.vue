@@ -4,6 +4,10 @@ import { getAdminStorage, probeAdminStorage, registerAdminTgWebhook, triggerAdmi
 import { getEnvBaseUrl } from '@/utils'
 import { toast } from '@/utils/common'
 
+defineProps<{
+  section: 'storage' | 'automation' | 'guide'
+}>()
+
 const loading = ref(false)
 const saving = ref(false)
 const backingUp = ref(false)
@@ -221,7 +225,7 @@ async function bindTgWebhook() {
 <template>
   <view class="flex flex-col gap-3">
     <!-- 三端存储使用情况可视化看板 -->
-    <ot-panel title="多存储引擎与容量看板">
+    <ot-panel v-if="section === 'storage'" title="多存储引擎与容量看板">
       <template #extra>
         <text class="cursor-pointer text-xs text-blue-500" @click="load">
           {{ loading ? '刷新中...' : '刷新用量' }}
@@ -389,7 +393,7 @@ async function bindTgWebhook() {
     </ot-panel>
 
     <!-- 多存储路由与凭证配置 -->
-    <ot-panel title="多存储路由与凭证配置">
+    <ot-panel v-if="section === 'storage'" title="多存储路由与凭证配置">
       <view class="flex flex-col gap-4">
         <!-- 默认写入策略 -->
         <view class="flex flex-col gap-1.5">
@@ -456,7 +460,7 @@ async function bindTgWebhook() {
                   {{ form.clearHfToken ? '已标记清除' : '清除密钥' }}
                 </text>
               </view>
-              <wd-input v-model="form.hfToken" show-password placeholder="hf_...（留空则保持原 Token 不变）" clearable />
+              <wd-input v-model="form.hfToken" placeholder="hf_...（留空则保持原 Token 不变）" clearable />
             </view>
           </view>
         </view>
@@ -489,7 +493,7 @@ async function bindTgWebhook() {
                   {{ form.clearTgBotToken ? '已标记清除' : '清除密钥' }}
                 </text>
               </view>
-              <wd-input v-model="form.tgBotToken" show-password placeholder="123456:ABC...（留空保持不变）" clearable />
+              <wd-input v-model="form.tgBotToken" placeholder="123456:ABC...（留空保持不变）" clearable />
             </view>
             <view class="flex flex-col gap-1">
               <text class="text-xs text-muted">
@@ -512,7 +516,7 @@ async function bindTgWebhook() {
     </ot-panel>
 
     <!-- 自动化运维、AI 与生态联动 -->
-    <ot-panel title="自动化运维、AI 助手与 Bot 联动">
+    <ot-panel v-if="section === 'automation'" title="自动化运维、AI 助手与 Bot 联动">
       <view class="flex flex-col gap-3">
         <!-- D1 自动加密灾备 -->
         <view class="flex flex-col gap-2 border border-gray-200 rounded-xl p-3 dark:border-gray-700">
@@ -667,7 +671,7 @@ async function bindTgWebhook() {
               <text class="text-xs text-muted">
                 Space 回调密钥（{{ overview?.config.hfSpaceSecretConfigured ? '已配置' : '未配置' }}）
               </text>
-              <wd-input v-model="form.hfSpaceSecret" show-password placeholder="留空保持不变" clearable />
+              <wd-input v-model="form.hfSpaceSecret" placeholder="留空保持不变" clearable />
             </view>
           </view>
         </view>
@@ -681,7 +685,7 @@ async function bindTgWebhook() {
     </ot-panel>
 
     <!-- 内置详细接入教程 -->
-    <ot-panel title="存储接入详细教程（Hugging Face / Telegram）">
+    <ot-panel v-if="section === 'guide'" title="存储接入详细教程（Hugging Face / Telegram）">
       <template #extra>
         <view class="flex items-center gap-2 text-xs">
           <text
