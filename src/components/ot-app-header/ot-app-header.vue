@@ -53,21 +53,21 @@ function goBack() {
 
 <template>
   <view class="ot-header">
-    <view class="ot-container h-56px flex items-center gap-2">
+    <view class="ot-container h-46px flex items-center gap-1.5">
       <view v-if="!isTabPage" class="ot-header__icon-btn" @click="goBack">
-        <view class="i-carbon-chevron-left text-22px" />
+        <view class="i-carbon-chevron-left text-20px" />
       </view>
 
       <view class="ot-header__brand" :class="{ 'is-sub': !isTabPage }" @click="go(HOME_PAGE)">
         <view class="ot-header__logo">
           O
         </view>
-        <text class="text-17px text-main font-600">OTools</text>
+        <text class="text-15px text-main font-600">OTools</text>
       </view>
 
       <template v-if="title">
-        <view class="i-carbon-chevron-right text-14px text-muted max-md:hidden" />
-        <text class="truncate text-15px text-main font-500">{{ title }}</text>
+        <view class="i-carbon-chevron-right text-13px text-muted max-md:hidden" />
+        <text class="truncate text-13px text-main font-500">{{ title }}</text>
       </template>
 
       <view class="flex-1" />

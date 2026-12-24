@@ -32,29 +32,29 @@ function openInNewTab() {
 </script>
 
 <template>
-  <view class="ot-container pb-8 pt-4 md:pt-6" :style="{ maxWidth: `${props.maxWidth}px` }">
-    <view v-if="tool" class="mb-4 flex items-center gap-3">
+  <view class="ot-container pb-5 pt-2 md:pt-3" :style="{ maxWidth: `${props.maxWidth}px` }">
+    <view v-if="tool" class="mb-2 flex items-center gap-2">
       <view class="ot-tool-layout__icon" :style="{ color, backgroundColor: `${color}1a` }">
-        <view :class="tool.icon" class="text-24px" />
+        <view :class="tool.icon" class="text-17px" />
       </view>
       <view class="min-w-0 flex-1">
-        <view class="text-18px text-main font-600 md:text-22px">
-          {{ tool.name }}
+        <view class="flex items-center gap-1.5">
+          <text class="truncate text-14px text-main font-600 md:text-15px">{{ tool.name }}</text>
         </view>
-        <view class="mt-2px text-13px text-muted">
+        <view class="truncate text-11px text-muted leading-15px">
           {{ tool.desc }}
         </view>
       </view>
       <!-- #ifdef H5 -->
-      <view class="i-carbon-launch cursor-pointer p-1 text-20px text-muted hover:text-[var(--wot-color-theme)]" title="在新标签页中打开" @click="openInNewTab" />
+      <view class="i-carbon-launch shrink-0 cursor-pointer p-1 text-16px text-muted hover:text-[var(--wot-color-theme)]" title="在新标签页中打开" @click="openInNewTab" />
       <!-- #endif -->
       <view
-        class="p-1 text-22px"
+        class="shrink-0 cursor-pointer p-1 text-18px"
         :class="toolStore.isFavorite(tool.id) ? 'i-carbon-star-filled text-amber-400' : 'i-carbon-star text-muted'"
         @click="toolStore.toggleFavorite(tool.id)"
       />
     </view>
-    <view class="flex flex-col gap-3">
+    <view class="flex flex-col gap-2">
       <slot />
     </view>
   </view>
@@ -63,9 +63,9 @@ function openInNewTab() {
 <style lang="scss" scoped>
 .ot-tool-layout__icon {
   flex-shrink: 0;
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;

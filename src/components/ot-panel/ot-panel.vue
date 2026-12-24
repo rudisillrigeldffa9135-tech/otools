@@ -5,9 +5,9 @@ defineProps<{ title?: string }>()
 
 <template>
   <view class="ot-panel">
-    <view v-if="title || $slots.extra" class="mb-3 flex items-center justify-between gap-2">
-      <text class="text-14px text-main font-600">{{ title }}</text>
-      <view class="flex flex-wrap items-center justify-end gap-2">
+    <view v-if="title || $slots.extra" class="mb-2 flex items-center justify-between gap-1.5">
+      <text class="text-13px text-main font-600">{{ title }}</text>
+      <view class="flex flex-wrap items-center justify-end gap-1.5">
         <slot name="extra" />
       </view>
     </view>
@@ -17,8 +17,8 @@ defineProps<{ title?: string }>()
 
 <style lang="scss" scoped>
 .ot-panel {
-  padding: 16px;
-  border-radius: 14px;
+  padding: 11px;
+  border-radius: 10px;
   background: var(--ot-card);
   border: 1px solid var(--ot-border);
 }

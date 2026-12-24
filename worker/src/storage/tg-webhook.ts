@@ -1,5 +1,6 @@
 import type { DriveNodeRow } from '../drive'
 import type { Env } from '../lib'
+import { extractTags, hasAnyTodo } from '../../../src/pages-tools/memos/markdown'
 import { deriveTitle } from '../../../src/pages-tools/notes/note-text'
 import { encryptJson } from '../crypto'
 import { createDirNode, driveObjectKey, sanitizeDriveName, sanitizeMime } from '../drive'
@@ -151,6 +152,7 @@ export async function handleTgWebhook(req: Request, env: Env) {
         msg.chat.id,
         [
           'OTools 快捷收集箱指令：',
+          '/memo 内容 #标签 — 发布一条随心记',
           '/note 内容 — 保存为加密便签（直接发文本也会存为便签）',
           '/todo 内容 — 添加为待办事项',
           '/short URL — 生成短链接',
@@ -192,6 +194,25 @@ export async function handleTgWebhook(req: Request, env: Env) {
          VALUES (?, ?, ?, 0, 480, ?, ?, ?)`,
       ).bind(userId, userId, encrypted, t, t, t).run()
       await replyTg(cfg.tgBotToken, msg.chat.id, `已添加待办：${title}`, msg.message_id)
+      return { ok: true }
+    }
+
+    // 3.5 /memo <内容> -> 随心记
+    if (/^\/memo\s+/i.test(text)) {
+      const memoContent = text.replace(/^\/memo\s+/i, '').trim()
+      if (!memoContent)
+        return { ok: true }
+      const tags = extractTags(memoContent)
+      const hasTodo = hasAnyTodo(memoContent) ? 1 : 0
+      const encrypted = await encryptJson(env.VAULT_KEY, userId, { content: memoContent, tags, attachments: [] })
+      const t = now()
+      const d = new Date()
+      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      await env.DB.prepare(
+        `INSERT INTO memos (user_id, status, visibility, pinned, has_media, has_todo, day, data, created_at, updated_at)
+         VALUES (?, 'active', 'private', 0, 0, ?, ?, ?, ?, ?)`,
+      ).bind(userId, hasTodo, day, encrypted, t, t).run()
+      await replyTg(cfg.tgBotToken, msg.chat.id, `已发布随心记${tags.length ? `（${tags.map(x => `#${x}`).join(' ')}）` : ''}`, msg.message_id)
       return { ok: true }
     }
 
@@ -249,6 +270,7 @@ export async function registerTgWebhook(req: Request, env: Env) {
     body: JSON.stringify({
       commands: [
         { command: 'help', description: '查看机器人指令帮助' },
+        { command: 'memo', description: '发布随心记：/memo 内容 #标签' },
         { command: 'note', description: '保存为加密便签：/note 内容' },
         { command: 'todo', description: '添加待办事项：/todo 内容' },
         { command: 'short', description: '生成短链接：/short https://...' },

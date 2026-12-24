@@ -21,6 +21,7 @@ import * as hospital from './hospital'
 import * as images from './images'
 import { ApiError, fail, now, ok } from './lib'
 import * as meds from './meds'
+import * as memos from './memos'
 import * as movie from './movie'
 import * as music from './music'
 import * as network from './network'
@@ -241,6 +242,20 @@ route('DELETE', '/api/bowel/logs/:id', bowel.deleteLog)
 route('POST', '/api/bowel/images', bowel.uploadImage)
 route('GET', '/api/bowel/image', bowel.getImage)
 route('DELETE', '/api/bowel/image', bowel.deleteImage)
+
+// 随心记（参考 Memos）
+route('GET', '/api/memos', memos.listMemos)
+route('GET', '/api/memos/explore', memos.exploreMemos)
+route('POST', '/api/memos', memos.createMemo)
+route('POST', '/api/memos/images', memos.uploadImage)
+route('GET', '/api/memos/image', memos.getImage)
+route('DELETE', '/api/memos/image', memos.deleteImage)
+route('PUT', '/api/memos/:id', memos.updateMemo)
+route('DELETE', '/api/memos/:id', memos.deleteMemo)
+route('GET', '/api/memos/:id/share', memos.getShare)
+route('POST', '/api/memos/:id/share', memos.shareMemo)
+route('DELETE', '/api/memos/:id/share', memos.unshareMemo)
+route('GET', '/api/shared/memos/:code', memos.getSharedMemo)
 
 route('GET', '/api/ip', network.myIp)
 route('GET', '/api/dns', dns.lookup)

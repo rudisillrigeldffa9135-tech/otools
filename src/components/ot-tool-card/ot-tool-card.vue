@@ -19,7 +19,7 @@ function toggleFav(e?: Event) {
   <ot-link :to="tool.path" class="ot-tool-card" hover-class="is-hover">
     <view class="flex items-start justify-between">
       <view class="ot-tool-card__icon" :style="{ color, backgroundColor: `${color}1a` }">
-        <view :class="tool.icon" class="text-20px" />
+        <view :class="tool.icon" class="text-16px" />
       </view>
       <view
         class="ot-tool-card__fav"
@@ -27,11 +27,11 @@ function toggleFav(e?: Event) {
         @click.stop="toggleFav"
       />
     </view>
-    <view class="mt-3 flex items-center gap-1">
-      <text class="truncate text-15px text-main font-600">{{ tool.name }}</text>
+    <view class="mt-2 flex items-center gap-1">
+      <text class="truncate text-13px text-main font-600">{{ tool.name }}</text>
       <text v-if="tool.isNew" class="ot-tool-card__new">NEW</text>
     </view>
-    <view class="ot-ellipsis-2 mt-1 text-12px text-muted leading-18px">
+    <view class="ot-ellipsis-2 mt-0.5 text-11px text-muted leading-15px">
       {{ tool.desc }}
     </view>
   </ot-link>
@@ -42,8 +42,8 @@ function toggleFav(e?: Event) {
   display: block;
   box-sizing: border-box;
   height: 100%;
-  padding: 14px;
-  border-radius: 14px;
+  padding: 10px;
+  border-radius: 10px;
   background: var(--ot-card);
   border: 1px solid var(--ot-border);
   cursor: pointer;
@@ -66,17 +66,17 @@ function toggleFav(e?: Event) {
 }
 
 .ot-tool-card__icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .ot-tool-card__fav {
-  font-size: 18px;
-  padding: 2px;
+  font-size: 15px;
+  padding: 1px;
 }
 
 .ot-tool-card__new {
