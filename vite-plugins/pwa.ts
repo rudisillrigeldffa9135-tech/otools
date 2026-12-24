@@ -1,12 +1,17 @@
 import type { Plugin } from 'vite'
+import fs from 'node:fs'
+import path from 'node:path'
+import process from 'node:process'
 
 /**
- * H5 的 PWA 支持：生成 manifest.webmanifest 与 Service Worker（sw.js），放在站点根目录。
+ * H5 的 PWA 支持：
+ * 1. 生成站点根目录的 manifest.webmanifest 与 Service Worker（sw.js）
+ * 2. 自动为 src/pages-tools/<id>/meta.ts 下的每个工具生成独立 PWA 图标与 manifest：
+ *    - t/<id>/icon.svg（读取 @iconify-json/carbon 真实图标 + 分类主题色）
+ *    - t/<id>/manifest.webmanifest（独立的 id / start_url / scope: /t/<id>/，避免与主站 OTools scope='/' 冲突）
  *
- * - 图标在 src/static/pwa/（由 icon.svg 导出），随 static 目录一起发布到 /static/pwa/
- * - sw.js 必须放在根目录，才能接管整个站点；注册代码见 src/utils/pwa.ts（仅生产环境注册）
- * - 缓存策略：页面导航走网络优先（保证总能拿到最新版本，离线时回退到缓存的首页），
- *   带 hash 的构建产物缓存优先；/api、/s（短链）、/r（快传纯文本）一律不缓存
+ * 图标在 src/static/pwa/（由 icon.svg 导出），随 static 目录一起发布到 /static/pwa/
+ * sw.js 必须放在根目录，才能接管整个站点；注册代码见 src/utils/pwa.ts（仅生产环境注册）
  */
 interface PwaOptions {
   /** 站点部署路径，对应 VITE_APP_PUBLIC_BASE */
@@ -16,6 +21,121 @@ interface PwaOptions {
   description?: string
   themeColor: string
   backgroundColor: string
+}
+
+interface ToolManifestMeta {
+  id: string
+  name: string
+  desc: string
+  icon: string
+  category: string
+  color: string
+}
+
+const CATEGORY_COLORS: Record<string, string> = {
+  security: '#0ea5e9',
+  dev: '#4f6ef7',
+  crypto: '#10b981',
+  text: '#f59e0b',
+  image: '#ec4899',
+  network: '#14b8a6',
+  life: '#f97316',
+  convert: '#8b5cf6',
+  generate: '#ef4444',
+}
+
+function escapeXml(s: string) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+function loadCarbonIcons(): Record<string, { body: string, width?: number, height?: number }> {
+  try {
+    const file = path.resolve(process.cwd(), 'node_modules/@iconify-json/carbon/icons.json')
+    if (!fs.existsSync(file))
+      return {}
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'))
+    return parsed.icons || {}
+  }
+  catch {
+    return {}
+  }
+}
+
+function parseMetaField(source: string, key: string): string {
+  const m = source.match(new RegExp(`${key}\\s*:\\s*(['"\`])([\\s\\S]*?)\\1`))
+  return m ? m[2].trim() : ''
+}
+
+function collectToolMetas(): ToolManifestMeta[] {
+  const root = path.resolve(process.cwd(), 'src/pages-tools')
+  if (!fs.existsSync(root))
+    return []
+  const out: ToolManifestMeta[] = []
+  for (const dir of fs.readdirSync(root)) {
+    const metaPath = path.join(root, dir, 'meta.ts')
+    if (!fs.existsSync(metaPath))
+      continue
+    const src = fs.readFileSync(metaPath, 'utf-8')
+    const id = parseMetaField(src, 'id') || dir
+    const name = parseMetaField(src, 'name') || id
+    const desc = parseMetaField(src, 'desc') || `${name} - OTools`
+    const icon = parseMetaField(src, 'icon') || 'i-carbon-tools'
+    const category = parseMetaField(src, 'category') || 'dev'
+    const color = CATEGORY_COLORS[category] || '#4f6ef7'
+    out.push({ id, name, desc, icon, category, color })
+  }
+  return out
+}
+
+function createToolIconSvg(tool: ToolManifestMeta, icons: Record<string, { body: string, width?: number, height?: number }>) {
+  const iconName = tool.icon.replace(/^i-carbon-/, '')
+  const entry = icons[iconName] || icons.tools || icons.apps
+  const w = entry?.width || 32
+  const h = entry?.height || 32
+  const body = (entry?.body || `<circle cx="16" cy="16" r="10" fill="currentColor"/>`)
+    .replace(/currentColor/g, '#ffffff')
+  const pad = 112
+  const innerSize = 512 - pad * 2
+  const scale = innerSize / Math.max(w, h)
+  const tx = (512 - w * scale) / 2
+  const ty = (512 - h * scale) / 2
+  const title = escapeXml(tool.name)
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="${title}">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${tool.color}" />
+      <stop offset="100%" stop-color="${tool.color}" stop-opacity="0.82" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <g transform="translate(${tx.toFixed(2)}, ${ty.toFixed(2)}) scale(${scale.toFixed(4)})" color="#ffffff">
+    ${body}
+  </g>
+</svg>`
+}
+
+function createToolManifest(base: string, tool: ToolManifestMeta) {
+  const scope = `${base}t/${tool.id}/`
+  const iconUrl = `${scope}icon.svg`
+  return {
+    id: scope,
+    name: `${tool.name} - OTools`,
+    short_name: tool.name,
+    description: tool.desc,
+    lang: 'zh-CN',
+    start_url: scope,
+    scope,
+    display: 'standalone',
+    orientation: 'any',
+    theme_color: tool.color,
+    background_color: '#f5f6f8',
+    icons: [
+      { src: iconUrl, sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+      { src: iconUrl, sizes: '192x192', type: 'image/svg+xml', purpose: 'any' },
+      { src: iconUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' },
+    ],
+  }
 }
 
 function createManifest(o: PwaOptions) {
@@ -50,8 +170,8 @@ function createServiceWorker(o: PwaOptions, version: string) {
 const CACHE = 'otools-${version}'
 const BASE = ${JSON.stringify(o.base)}
 const SHELL = [BASE, BASE + 'manifest.webmanifest', BASE + 'static/pwa/icon-192.png']
-/** 不经过缓存的路径：接口、短链跳转、快传纯文本、动态工具 PWA manifest */
-const BYPASS = ['api/', 's/', 'r/', 'pwa/'].map(p => BASE + p)
+/** 不经过缓存的路径：接口、短链跳转、快传纯文本、动态工具 PWA 入口与 manifest */
+const BYPASS = ['api/', 's/', 'r/', 'pwa/', 't/'].map(p => BASE + p)
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()))
@@ -144,20 +264,51 @@ self.addEventListener('fetch', (event) => {
 
 export default function pwaPlugin(options: PwaOptions): Plugin {
   const manifest = JSON.stringify(createManifest(options), null, 2)
+  const toolMetas = collectToolMetas()
+  const carbonIcons = loadCarbonIcons()
+  const toolAssetMap = new Map<string, { manifest: string, icon: string }>()
+  for (const t of toolMetas) {
+    toolAssetMap.set(t.id, {
+      manifest: JSON.stringify(createToolManifest(options.base, t), null, 2),
+      icon: createToolIconSvg(t, carbonIcons),
+    })
+  }
+
   return {
     name: 'otools-pwa',
-    // 开发环境也提供 manifest，便于调试；Service Worker 只在生产环境注册
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        if (req.url?.split('?')[0] !== `${options.base}manifest.webmanifest`)
-          return next()
-        res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8')
-        res.end(manifest)
+        const reqPath = req.url?.split('?')[0] || ''
+        if (reqPath === `${options.base}manifest.webmanifest`) {
+          res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8')
+          res.end(manifest)
+          return
+        }
+        const tm = reqPath.match(new RegExp(`^${options.base}t/([a-z0-9-]+)/(manifest\\.webmanifest|icon\\.svg)$`, 'i'))
+        if (tm) {
+          const asset = toolAssetMap.get(tm[1])
+          if (asset) {
+            if (tm[2] === 'icon.svg') {
+              res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8')
+              res.end(asset.icon)
+            }
+            else {
+              res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8')
+              res.end(asset.manifest)
+            }
+            return
+          }
+        }
+        next()
       })
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: manifest })
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: createServiceWorker(options, Date.now().toString(36)) })
+      for (const [id, asset] of toolAssetMap.entries()) {
+        this.emitFile({ type: 'asset', fileName: `t/${id}/manifest.webmanifest`, source: asset.manifest })
+        this.emitFile({ type: 'asset', fileName: `t/${id}/icon.svg`, source: asset.icon })
+      }
     },
   }
 }
