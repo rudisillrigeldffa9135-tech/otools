@@ -354,7 +354,7 @@ export default function pwaPlugin(options: PwaOptions): Plugin {
         const base = options.base
         let html = rootHtml
         html = html.replace(/<link[^>]+rel=["']icon["'][^>]*>/i, `<link rel="icon" href="${base}t/${t.id}/icon.svg" type="image/svg+xml" />`)
-        html = html.replace(/<link[^>]+rel=["']manifest["'][^>]*>/i, `<link rel="manifest" href="${base}t/${t.id}/manifest.webmanifest">`)
+        html = html.replace(/<link[^>]+rel=["']manifest["'][^>]*>/i, `<link rel="manifest" href="${base}t/${t.id}/manifest.webmanifest" crossorigin="use-credentials">`)
         html = html.replace(/<link[^>]+rel=["']apple-touch-icon["'][^>]*>/i, `<link rel="apple-touch-icon" href="${base}t/${t.id}/icon-192.png">`)
         html = html.replace(/<title>[^<]*<\/title>/i, `<title>${safeName}</title>`)
         if (/<meta[^>]+name=["']apple-mobile-web-app-title["'][^>]*>/i.test(html))

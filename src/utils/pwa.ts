@@ -111,6 +111,7 @@ export function setToolManifest(tool: { id: string, name: string, desc: string }
     link.rel = 'manifest'
     document.head.appendChild(link)
   }
+  link.crossOrigin = 'use-credentials'
   link.href = href
 
   let appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]') as HTMLMetaElement | null

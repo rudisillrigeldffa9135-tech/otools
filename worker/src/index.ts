@@ -444,7 +444,7 @@ export default {
         const themeColor = mf?.theme_color && /^#[0-9a-f]{3,8}$/i.test(mf.theme_color) ? mf.theme_color : '#4f6ef7'
         let html = await htmlRes.text()
         html = html.replace(/<link[^>]+rel=["']icon["'][^>]*>/i, `<link rel="icon" href="/t/${id}/icon.svg" type="image/svg+xml" />`)
-        html = html.replace(/<link[^>]+rel=["']manifest["'][^>]*>/i, `<link rel="manifest" href="/t/${id}/manifest.webmanifest">`)
+        html = html.replace(/<link[^>]+rel=["']manifest["'][^>]*>/i, `<link rel="manifest" href="/t/${id}/manifest.webmanifest" crossorigin="use-credentials">`)
         html = html.replace(/<link[^>]+rel=["']apple-touch-icon["'][^>]*>/i, `<link rel="apple-touch-icon" href="/t/${id}/icon-192.png">`)
         html = html.replace(/<title>[^<]*<\/title>/i, `<title>${toolName}</title>`)
         if (/<meta[^>]+name=["']apple-mobile-web-app-title["'][^>]*>/i.test(html))
