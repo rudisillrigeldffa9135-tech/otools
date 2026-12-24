@@ -236,6 +236,7 @@ route('DELETE', '/api/meds/logs/:id', meds.deleteLog)
 // 拉了吗？（排便与排尿记录）
 route('GET', '/api/bowel/overview', bowel.overview)
 route('POST', '/api/bowel/logs', bowel.createLog)
+route('PUT', '/api/bowel/logs/:id', bowel.updateLog)
 route('DELETE', '/api/bowel/logs/:id', bowel.deleteLog)
 route('POST', '/api/bowel/images', bowel.uploadImage)
 route('GET', '/api/bowel/image', bowel.getImage)

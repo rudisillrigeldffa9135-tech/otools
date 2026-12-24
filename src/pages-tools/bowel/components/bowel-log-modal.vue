@@ -2,6 +2,7 @@
 import type {
   BowelAttachment,
   BowelKind,
+  BowelLog,
   BristolType,
   StoolColor,
   StoolFeeling,
@@ -9,7 +10,7 @@ import type {
   UrineVolume,
 } from '../types'
 import dayjs from 'dayjs'
-import { createBowelLog, deleteBowelImage, uploadBowelImage } from '@/api/bowel'
+import { createBowelLog, deleteBowelImage, updateBowelLog, uploadBowelImage } from '@/api/bowel'
 import {
   compressImageFileH5,
   compressImagePathNative,
@@ -21,6 +22,7 @@ const props = defineProps<{
   initKind: BowelKind
   initDay: string
   initDurationSec?: number
+  editing: BowelLog | null
 }>()
 
 const emit = defineEmits<{
@@ -31,6 +33,8 @@ const open = defineModel<boolean>({ required: true })
 
 const saving = ref(false)
 const kind = ref<BowelKind>('stool')
+const dayText = ref(dayjs().format('YYYY-MM-DD'))
+const timeText = ref(dayjs().format('HH:mm'))
 const bristol = ref<BristolType>(4)
 const stoolColor = ref<StoolColor>('brown')
 const feeling = ref<StoolFeeling>('smooth')
@@ -90,15 +94,33 @@ const URINE_SYMPTOMS = ['夜尿', '尿频', '尿急', '灼热刺痛', '泡沫多
 watch(open, (v) => {
   if (!v)
     return
-  kind.value = props.initKind
-  bristol.value = 4
-  stoolColor.value = 'brown'
-  feeling.value = 'smooth'
-  urineColor.value = 'pale_yellow'
-  urineVolume.value = 'normal'
-  symptoms.value = []
-  note.value = ''
-  attachments.value = []
+  const e = props.editing
+  if (e) {
+    kind.value = e.kind
+    dayText.value = e.day
+    timeText.value = dayjs(e.loggedAt * 1000).format('HH:mm')
+    bristol.value = e.bristol || 4
+    stoolColor.value = e.stoolColor || 'brown'
+    feeling.value = e.feeling || 'smooth'
+    urineColor.value = e.urineColor || 'pale_yellow'
+    urineVolume.value = e.urineVolume || 'normal'
+    symptoms.value = [...(e.symptoms || [])]
+    note.value = e.note || ''
+    attachments.value = (e.attachments || []).map(a => ({ ...a }))
+  }
+  else {
+    kind.value = props.initKind
+    dayText.value = props.initDay
+    timeText.value = props.initDay === dayjs().format('YYYY-MM-DD') ? dayjs().format('HH:mm') : '12:00'
+    bristol.value = 4
+    stoolColor.value = 'brown'
+    feeling.value = 'smooth'
+    urineColor.value = 'pale_yellow'
+    urineVolume.value = 'normal'
+    symptoms.value = []
+    note.value = ''
+    attachments.value = []
+  }
   compressHint.value = ''
 })
 
@@ -184,30 +206,40 @@ async function removeAttachment(idx: number) {
   catch {}
 }
 
+function resolveLoggedAt(): number {
+  const cleanDay = /^\d{4}-\d{2}-\d{2}$/.test(dayText.value.trim()) ? dayText.value.trim() : props.initDay
+  const cleanTime = /^\d{2}:\d{2}$/.test(timeText.value.trim()) ? timeText.value.trim() : '12:00'
+  const parsed = dayjs(`${cleanDay} ${cleanTime}:00`)
+  return parsed.isValid() ? Math.floor(parsed.valueOf() / 1000) : Math.floor(Date.now() / 1000)
+}
+
 async function submit() {
   saving.value = true
   try {
-    const todayStr = dayjs().format('YYYY-MM-DD')
-    const loggedAt = props.initDay === todayStr
-      ? Math.floor(Date.now() / 1000)
-      : Math.floor(dayjs(`${props.initDay} 12:00:00`).valueOf() / 1000)
-
-    await createBowelLog({
+    const cleanDay = /^\d{4}-\d{2}-\d{2}$/.test(dayText.value.trim()) ? dayText.value.trim() : props.initDay
+    const payload = {
       kind: kind.value,
-      day: props.initDay,
-      loggedAt,
+      day: cleanDay,
+      loggedAt: resolveLoggedAt(),
       bristol: kind.value === 'stool' ? bristol.value : undefined,
       stoolColor: kind.value === 'stool' ? stoolColor.value : undefined,
       feeling: kind.value === 'stool' ? feeling.value : undefined,
       urineColor: kind.value === 'urine' ? urineColor.value : undefined,
       urineVolume: kind.value === 'urine' ? urineVolume.value : undefined,
       symptoms: symptoms.value,
-      durationSec: kind.value === 'stool' && props.initDurationSec ? props.initDurationSec : undefined,
+      durationSec: kind.value === 'stool'
+        ? (props.editing ? props.editing.durationSec : (props.initDurationSec || undefined))
+        : undefined,
       note: note.value.trim(),
       attachments: attachments.value,
-    })
+    }
 
-    toast('打卡记录已保存', 'success')
+    if (props.editing)
+      await updateBowelLog(props.editing.id, payload)
+    else
+      await createBowelLog(payload)
+
+    toast(props.editing ? '记录已更新' : '打卡记录已保存', 'success')
     open.value = false
     emit('saved')
   }
@@ -226,21 +258,21 @@ async function submit() {
     position="center"
     :z-index="1000"
     closable
-    custom-style="width: 94vw; max-width: 540px; border-radius: 20px; max-height: 88vh; overflow: hidden;"
+    custom-style="width: 92vw; max-width: 540px; border-radius: 20px; max-height: 88vh; overflow: hidden;"
   >
-    <view class="bg-[var(--ot-card)] text-main">
-      <view class="flex items-center justify-between border-b border-[var(--ot-border)] px-5 py-3.5">
-        <text class="text-16px font-600">详细记录 · {{ initDay }}</text>
-        <view class="inline-flex rounded-10px bg-[var(--ot-fill)] p-0.5">
+    <view class="box-border w-full overflow-hidden bg-[var(--ot-card)] text-main">
+      <view class="flex items-center justify-between gap-2 border-b border-[var(--ot-border)] px-4 py-3.5 pr-10">
+        <text class="truncate text-15px font-600">{{ editing ? '编辑记录' : '详细记录' }}</text>
+        <view class="inline-flex shrink-0 rounded-10px bg-[var(--ot-fill)] p-0.5">
           <view
-            class="cursor-pointer rounded-8px px-3 py-1 text-12px transition"
+            class="cursor-pointer rounded-8px px-2.5 py-1 text-12px transition"
             :class="kind === 'stool' ? 'bg-[var(--ot-card)] text-amber-600 font-600 shadow-sm' : 'text-sub'"
             @click="kind = 'stool'; symptoms = []"
           >
             大便
           </view>
           <view
-            class="cursor-pointer rounded-8px px-3 py-1 text-12px transition"
+            class="cursor-pointer rounded-8px px-2.5 py-1 text-12px transition"
             :class="kind === 'urine' ? 'bg-[var(--ot-card)] text-sky-600 font-600 shadow-sm' : 'text-sub'"
             @click="kind = 'urine'; symptoms = []"
           >
@@ -249,8 +281,24 @@ async function submit() {
         </view>
       </view>
 
-      <scroll-view scroll-y class="max-h-68vh px-5 py-4">
-        <view class="space-y-4">
+      <scroll-view scroll-y class="max-h-66vh w-full">
+        <view class="box-border w-full px-4 py-3.5 space-y-4">
+          <!-- 日期与时间 -->
+          <view class="grid grid-cols-2 gap-2.5">
+            <view class="min-w-0">
+              <view class="mb-1 text-11px text-sub font-500">
+                日期
+              </view>
+              <input v-model="dayText" class="ot-input ot-mono !h-36px !text-12px" placeholder="YYYY-MM-DD" :maxlength="10">
+            </view>
+            <view class="min-w-0">
+              <view class="mb-1 text-11px text-sub font-500">
+                时间
+              </view>
+              <input v-model="timeText" class="ot-input ot-mono !h-36px !text-12px" placeholder="HH:mm" :maxlength="5">
+            </view>
+          </view>
+
           <!-- 大便专属：布里斯托分型 -->
           <template v-if="kind === 'stool'">
             <view>
@@ -262,17 +310,17 @@ async function submit() {
                 <view
                   v-for="b in BRISTOL_LIST"
                   :key="b.id"
-                  class="flex cursor-pointer items-center justify-between border rounded-10px px-3 py-2 transition"
+                  class="box-border flex cursor-pointer items-center justify-between gap-2 border rounded-10px px-3 py-2 transition"
                   :class="bristol === b.id
                     ? 'border-amber-500 bg-amber-500/10'
                     : 'border-[var(--ot-border)] bg-[var(--ot-fill)]'"
                   @click="bristol = b.id"
                 >
-                  <view class="min-w-0">
-                    <view class="text-12px text-main font-600">
+                  <view class="min-w-0 flex-1">
+                    <view class="truncate text-12px text-main font-600">
                       {{ b.title }}
                     </view>
-                    <view class="text-10px text-muted">
+                    <view class="truncate text-10px text-muted">
                       {{ b.desc }}
                     </view>
                   </view>
@@ -298,7 +346,7 @@ async function submit() {
                     v-for="c in STOOL_COLORS"
                     :key="c.id"
                     class="flex cursor-pointer items-center gap-1.5 border rounded-full px-2.5 py-1 text-11px transition"
-                    :class="stoolColor === c.id ? 'border-[var(--wot-color-theme)] bg-[var(--wot-color-theme)]/10 font-600' : 'border-[var(--ot-border)]'"
+                    :class="stoolColor === c.id ? 'border-amber-500 bg-amber-500/12 font-600 text-main' : 'border-[var(--ot-border)] text-sub'"
                     @click="stoolColor = c.id"
                   >
                     <view class="h-10px w-10px rounded-full" :style="{ backgroundColor: c.hex }" />
@@ -316,7 +364,9 @@ async function submit() {
                     v-for="f in STOOL_FEELINGS"
                     :key="f.id"
                     class="cursor-pointer rounded-full px-2.5 py-1 text-11px transition"
-                    :class="feeling === f.id ? 'bg-amber-500 text-white font-600' : 'bg-[var(--ot-fill)] text-sub'"
+                    :style="feeling === f.id
+                      ? { backgroundColor: '#d97706', color: '#ffffff', fontWeight: '600' }
+                      : { backgroundColor: 'var(--ot-fill)', color: 'var(--ot-text-2)' }"
                     @click="feeling = f.id"
                   >
                     {{ f.label }}
@@ -356,7 +406,9 @@ async function submit() {
                   v-for="v in URINE_VOLUMES"
                   :key="v.id"
                   class="cursor-pointer rounded-10px py-2 text-center text-12px transition"
-                  :class="urineVolume === v.id ? 'bg-sky-500 text-white font-600' : 'bg-[var(--ot-fill)] text-sub'"
+                  :style="urineVolume === v.id
+                    ? { backgroundColor: '#0284c7', color: '#ffffff', fontWeight: '600' }
+                    : { backgroundColor: 'var(--ot-fill)', color: 'var(--ot-text-2)' }"
                   @click="urineVolume = v.id"
                 >
                   {{ v.label }}
@@ -375,9 +427,9 @@ async function submit() {
                 v-for="s in (kind === 'stool' ? STOOL_SYMPTOMS : URINE_SYMPTOMS)"
                 :key="s"
                 class="cursor-pointer rounded-full px-2.5 py-1 text-11px transition"
-                :class="symptoms.includes(s)
-                  ? 'bg-rose-500 text-white font-600'
-                  : 'bg-[var(--ot-fill)] text-sub'"
+                :style="symptoms.includes(s)
+                  ? { backgroundColor: '#e11d48', color: '#ffffff', fontWeight: '600' }
+                  : { backgroundColor: 'var(--ot-fill)', color: 'var(--ot-text-2)' }"
                 @click="toggleSymptom(s)"
               >
                 {{ s }}
@@ -386,21 +438,21 @@ async function submit() {
           </view>
 
           <!-- 拍照 / 传图（自动压缩） -->
-          <view class="rounded-14px bg-[var(--ot-fill)] p-3">
-            <view class="flex items-center justify-between gap-2">
-              <view>
-                <text class="text-12px text-sub font-600">实拍留档（自动强压缩省空间）</text>
+          <view class="box-border rounded-14px bg-[var(--ot-fill)] p-3">
+            <view class="flex flex-wrap items-center justify-between gap-2">
+              <view class="min-w-0 flex-1">
+                <text class="text-12px text-sub font-600">实拍留档（自动强压缩）</text>
                 <view v-if="compressHint" class="mt-0.5 text-10px text-emerald-600">
                   {{ compressHint }}
                 </view>
               </view>
-              <view class="flex items-center gap-1.5">
-                <wd-button size="small" plain :loading="uploading" @click="pickOrCapture(true)">
-                  拍照
-                </wd-button>
-                <wd-button size="small" plain :loading="uploading" @click="pickOrCapture(false)">
+              <view class="flex shrink-0 items-center gap-1.5">
+                <view class="bowel-btn-ghost" @click="!uploading && pickOrCapture(true)">
+                  {{ uploading ? '处理中…' : '拍照' }}
+                </view>
+                <view class="bowel-btn-ghost" @click="!uploading && pickOrCapture(false)">
                   相册
-                </wd-button>
+                </view>
               </view>
             </view>
 
@@ -408,7 +460,7 @@ async function submit() {
               <view
                 v-for="(att, idx) in attachments"
                 :key="att.key"
-                class="flex items-center gap-1.5 border border-[var(--ot-border)] rounded-8px bg-[var(--ot-card)] px-2.5 py-1 text-11px"
+                class="flex items-center gap-1.5 border border-[var(--ot-border)] rounded-8px bg-[var(--ot-card)] px-2.5 py-1 text-11px text-main"
               >
                 <view class="i-carbon-image text-14px text-emerald-600" />
                 <text>照片 {{ idx + 1 }} ({{ formatBytes(att.size) }})</text>
@@ -427,14 +479,47 @@ async function submit() {
         </view>
       </scroll-view>
 
-      <view class="flex items-center justify-end gap-2 border-t border-[var(--ot-border)] px-5 py-3">
-        <wd-button plain size="small" @click="open = false">
+      <view class="flex items-center justify-end gap-2 border-t border-[var(--ot-border)] px-4 py-3">
+        <view class="bowel-btn-ghost" @click="open = false">
           取消
-        </wd-button>
-        <wd-button type="primary" size="small" :loading="saving || uploading" @click="submit">
-          保存打卡
-        </wd-button>
+        </view>
+        <view
+          class="bowel-btn-primary"
+          :class="{ 'opacity-60': saving || uploading }"
+          @click="!(saving || uploading) && submit()"
+        >
+          {{ saving ? '保存中…' : (editing ? '保存修改' : '保存打卡') }}
+        </view>
       </view>
     </view>
   </wd-popup>
 </template>
+
+<style lang="scss" scoped>
+.bowel-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 14px;
+  border-radius: 10px;
+  background: #0d9488;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bowel-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--ot-card);
+  border: 1px solid var(--ot-border);
+  color: var(--ot-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+</style>

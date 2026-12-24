@@ -34,6 +34,10 @@ export function createBowelLog(data: BowelCreatePayload) {
   return http.post<BowelLog>('/bowel/logs', data)
 }
 
+export function updateBowelLog(id: number, data: Partial<BowelCreatePayload>) {
+  return http.put<BowelLog>(`/bowel/logs/${id}`, data)
+}
+
 export function deleteBowelLog(id: number) {
   return http.delete<null>(`/bowel/logs/${id}`)
 }

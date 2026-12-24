@@ -192,6 +192,78 @@ export async function createLog(req: Request, env: Env) {
   return toBowelLog(env, created!)
 }
 
+export async function updateLog(req: Request, env: Env, params: Record<string, string>) {
+  const user = await requireUser(req, env)
+  const id = parseId(params.id, '记录 ID')
+  const row = await env.DB.prepare('SELECT * FROM bowel_logs WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .first<BowelLogRow>()
+  if (!row)
+    throw new ApiError(404, '记录不存在')
+
+  const existing = await toBowelLog(env, row)
+  const body = await readJson(req)
+
+  const kind: BowelKind = body.kind !== undefined
+    ? (body.kind === 'urine' ? 'urine' : 'stool')
+    : existing.kind
+
+  const day = body.day !== undefined
+    ? str(body.day, '日期', { required: true, max: 10 }).trim()
+    : existing.day
+  if (!isValidYmd(day))
+    throw new ApiError(400, '日期格式需为 YYYY-MM-DD')
+
+  const loggedAt = typeof body.loggedAt === 'number' && Number.isFinite(body.loggedAt) && body.loggedAt > 0
+    ? Math.floor(body.loggedAt)
+    : existing.loggedAt
+
+  const durationRaw = body.durationSec !== undefined ? Number(body.durationSec) : existing.durationSec
+  const durationSec = durationRaw !== undefined && Number.isFinite(durationRaw) && durationRaw > 0 && durationRaw <= 7200
+    ? Math.round(durationRaw)
+    : undefined
+
+  const attachments = body.attachments !== undefined ? parseAttachments(body.attachments) : existing.attachments
+  const symptoms = body.symptoms !== undefined ? parseSymptoms(body.symptoms) : existing.symptoms
+  const note = body.note !== undefined ? str(body.note, '备注', { max: 200 }).trim() : existing.note
+
+  const secret: BowelLogSecret = kind === 'stool'
+    ? {
+        bristol: body.bristol !== undefined ? parseBristol(body.bristol) : (existing.bristol || 4),
+        stoolColor: body.stoolColor !== undefined
+          ? (VALID_STOOL_COLOR.includes(body.stoolColor as StoolColor) ? (body.stoolColor as StoolColor) : 'brown')
+          : (existing.stoolColor || 'brown'),
+        feeling: body.feeling !== undefined
+          ? (VALID_FEELING.includes(body.feeling as StoolFeeling) ? (body.feeling as StoolFeeling) : 'smooth')
+          : (existing.feeling || 'smooth'),
+        symptoms,
+        durationSec,
+        note,
+        attachments,
+      }
+    : {
+        urineColor: body.urineColor !== undefined
+          ? (VALID_URINE_COLOR.includes(body.urineColor as UrineColor) ? (body.urineColor as UrineColor) : 'pale_yellow')
+          : (existing.urineColor || 'pale_yellow'),
+        urineVolume: body.urineVolume !== undefined
+          ? (VALID_URINE_VOL.includes(body.urineVolume as UrineVolume) ? (body.urineVolume as UrineVolume) : 'normal')
+          : (existing.urineVolume || 'normal'),
+        symptoms,
+        note,
+        attachments,
+      }
+
+  const encrypted = await encryptJson(env.VAULT_KEY, user.id, secret)
+  await env.DB.prepare(
+    'UPDATE bowel_logs SET kind = ?, day = ?, logged_at = ?, data = ? WHERE id = ? AND user_id = ?',
+  ).bind(kind, day, loggedAt, encrypted, id, user.id).run()
+
+  const updated = await env.DB.prepare('SELECT * FROM bowel_logs WHERE id = ?')
+    .bind(id)
+    .first<BowelLogRow>()
+  return toBowelLog(env, updated!)
+}
+
 export async function deleteLog(req: Request, env: Env, params: Record<string, string>) {
   const user = await requireUser(req, env)
   const id = parseId(params.id, '记录 ID')

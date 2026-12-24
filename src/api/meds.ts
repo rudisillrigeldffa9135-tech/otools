@@ -16,6 +16,9 @@ export interface MedItemPayload {
   scheduleType: MedScheduleType
   mealTiming: MedMealTiming
   slots: MedSlot[]
+  intervalDays?: number
+  startDay?: string
+  weekdays?: number[]
   color: MedColor
   icon: MedIconType
   note?: string

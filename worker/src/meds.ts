@@ -36,8 +36,8 @@ interface MedLogRow {
   created_at: number
 }
 
-const VALID_SCHEDULE: MedScheduleType[] = ['daily', 'prn']
-const VALID_MEAL: MedMealTiming[] = ['any', 'before_meal', 'after_meal', 'with_meal', 'empty', 'bedtime']
+const VALID_SCHEDULE: MedScheduleType[] = ['daily', 'interval', 'weekly', 'prn']
+const VALID_MEAL: MedMealTiming[] = ['any', 'before_meal', 'after_meal', 'with_meal', 'empty', 'morning_fasting', 'bedtime']
 const VALID_ICON: MedIconType[] = ['pill', 'capsule', 'drop', 'spray', 'syrup', 'patch']
 const VALID_COLOR: MedColor[] = ['emerald', 'blue', 'amber', 'rose', 'violet', 'cyan']
 
@@ -85,17 +85,37 @@ function parseStock(raw: unknown): number | null {
   return Math.round(n)
 }
 
+function parseIntervalDays(raw: unknown): number {
+  const n = Number(raw)
+  if (Number.isInteger(n) && n >= 2 && n <= 90)
+    return n
+  return 2
+}
+
+function parseWeekdays(raw: unknown): number[] {
+  if (!Array.isArray(raw))
+    return [1, 3, 5]
+  const out = Array.from(new Set(raw.map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 7))).sort((a, b) => a - b)
+  return out.length ? out : [1, 3, 5]
+}
+
 async function toMedItem(env: Env, row: MedItemRow): Promise<MedItem> {
   const secret = await decryptJson<MedItemSecret>(env.VAULT_KEY, row.user_id, row.data)
+  const scheduleType: MedScheduleType = VALID_SCHEDULE.includes(row.schedule_type as MedScheduleType)
+    ? (row.schedule_type as MedScheduleType)
+    : 'daily'
   return {
     id: row.id,
-    scheduleType: row.schedule_type === 'prn' ? 'prn' : 'daily',
+    scheduleType,
     active: !!row.active,
     sort: row.sort,
     name: secret.name,
     dosage: secret.dosage || '',
     mealTiming: VALID_MEAL.includes(secret.mealTiming) ? secret.mealTiming : 'any',
     slots: Array.isArray(secret.slots) ? secret.slots : [],
+    intervalDays: secret.intervalDays,
+    startDay: secret.startDay,
+    weekdays: Array.isArray(secret.weekdays) ? secret.weekdays : undefined,
     color: VALID_COLOR.includes(secret.color) ? secret.color : 'emerald',
     icon: VALID_ICON.includes(secret.icon) ? secret.icon : 'pill',
     note: secret.note || '',
@@ -166,6 +186,7 @@ export async function createItem(req: Request, env: Env) {
     ? (body.scheduleType as MedScheduleType)
     : 'daily'
 
+  const startDay = str(body.startDay, '起始日期', { max: 10 }).trim()
   const secret: MedItemSecret = {
     name: str(body.name, '药品名称', { required: true, max: 60 }).trim(),
     dosage: str(body.dosage, '每次剂量', { max: 40 }).trim(),
@@ -173,6 +194,9 @@ export async function createItem(req: Request, env: Env) {
       ? (body.mealTiming as MedMealTiming)
       : 'any',
     slots: parseSlots(body.slots, scheduleType),
+    intervalDays: scheduleType === 'interval' ? parseIntervalDays(body.intervalDays) : undefined,
+    startDay: scheduleType === 'interval' && isValidYmd(startDay) ? startDay : (scheduleType === 'interval' ? daysAgoYmd(0) : undefined),
+    weekdays: scheduleType === 'weekly' ? parseWeekdays(body.weekdays) : undefined,
     color: VALID_COLOR.includes(body.color as MedColor) ? (body.color as MedColor) : 'emerald',
     icon: VALID_ICON.includes(body.icon as MedIconType) ? (body.icon as MedIconType) : 'pill',
     note: str(body.note, '医嘱备注', { max: 200 }).trim(),
@@ -210,6 +234,7 @@ export async function updateItem(req: Request, env: Env, params: Record<string, 
     ? (VALID_SCHEDULE.includes(body.scheduleType as MedScheduleType) ? (body.scheduleType as MedScheduleType) : 'daily')
     : existing.scheduleType
 
+  const startDay = body.startDay !== undefined ? str(body.startDay, '起始日期', { max: 10 }).trim() : (existing.startDay || daysAgoYmd(0))
   const secret: MedItemSecret = {
     name: body.name !== undefined ? str(body.name, '药品名称', { required: true, max: 60 }).trim() : existing.name,
     dosage: body.dosage !== undefined ? str(body.dosage, '每次剂量', { max: 40 }).trim() : existing.dosage,
@@ -217,6 +242,13 @@ export async function updateItem(req: Request, env: Env, params: Record<string, 
       ? (VALID_MEAL.includes(body.mealTiming as MedMealTiming) ? (body.mealTiming as MedMealTiming) : 'any')
       : existing.mealTiming,
     slots: body.slots !== undefined ? parseSlots(body.slots, scheduleType) : (scheduleType === 'prn' ? [] : existing.slots),
+    intervalDays: scheduleType === 'interval'
+      ? (body.intervalDays !== undefined ? parseIntervalDays(body.intervalDays) : (existing.intervalDays || 2))
+      : undefined,
+    startDay: scheduleType === 'interval' ? (isValidYmd(startDay) ? startDay : daysAgoYmd(0)) : undefined,
+    weekdays: scheduleType === 'weekly'
+      ? (body.weekdays !== undefined ? parseWeekdays(body.weekdays) : (existing.weekdays || [1, 3, 5]))
+      : undefined,
     color: body.color !== undefined
       ? (VALID_COLOR.includes(body.color as MedColor) ? (body.color as MedColor) : existing.color)
       : existing.color,

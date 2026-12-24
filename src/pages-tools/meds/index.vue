@@ -22,13 +22,11 @@ const editingItem = ref<MedItem | null>(null)
 const todayStr = computed(() => dayjs().format('YYYY-MM-DD'))
 const isToday = computed(() => selectedDay.value === todayStr.value)
 
-const DAY_CHOICES = computed(() => {
-  return [
-    { day: dayjs().format('YYYY-MM-DD'), label: '今天' },
-    { day: dayjs().subtract(1, 'day').format('YYYY-MM-DD'), label: '昨天' },
-    { day: dayjs().subtract(2, 'day').format('YYYY-MM-DD'), label: '前天' },
-  ]
-})
+const DAY_CHOICES = computed(() => [
+  { day: dayjs().format('YYYY-MM-DD'), label: '今天' },
+  { day: dayjs().subtract(1, 'day').format('YYYY-MM-DD'), label: '昨天' },
+  { day: dayjs().subtract(2, 'day').format('YYYY-MM-DD'), label: '前天' },
+])
 
 const COLOR_MAP: Record<MedColor, { accent: string, softBg: string, ring: string, text: string }> = {
   emerald: { accent: '#10b981', softBg: 'rgba(16, 185, 129, 0.12)', ring: 'rgba(16, 185, 129, 0.35)', text: '#059669' },
@@ -54,7 +52,38 @@ const MEAL_LABEL: Record<MedMealTiming, string> = {
   after_meal: '饭后',
   with_meal: '随餐',
   empty: '空腹',
+  morning_fasting: '晨起空腹',
   bedtime: '睡前',
+}
+
+const WEEKDAY_NAMES = ['', '一', '二', '三', '四', '五', '六', '日']
+
+function isDueOnDay(med: MedItem, day: string): boolean {
+  if (med.scheduleType === 'prn')
+    return false
+  if (med.scheduleType === 'daily')
+    return true
+  if (med.scheduleType === 'interval') {
+    const step = Math.max(2, med.intervalDays || 2)
+    const base = dayjs(med.startDay || dayjs(med.createdAt * 1000).format('YYYY-MM-DD'))
+    const diff = dayjs(day).diff(base, 'day')
+    return diff >= 0 && diff % step === 0
+  }
+  if (med.scheduleType === 'weekly') {
+    const dow = dayjs(day).day() === 0 ? 7 : dayjs(day).day()
+    return (med.weekdays || [1, 3, 5]).includes(dow)
+  }
+  return true
+}
+
+function scheduleLabel(med: MedItem): string {
+  if (med.scheduleType === 'prn')
+    return '按需'
+  if (med.scheduleType === 'interval')
+    return `每${med.intervalDays || 2}天 ${med.slots.length}次`
+  if (med.scheduleType === 'weekly')
+    return `每周${(med.weekdays || []).map(d => WEEKDAY_NAMES[d]).join('')}`
+  return `每日 ${med.slots.length} 次`
 }
 
 async function load() {
@@ -76,10 +105,11 @@ onMounted(() => {
   load()
 })
 
-const activeDailyItems = computed(() => items.value.filter(i => i.active && i.scheduleType === 'daily'))
+const activeScheduledItems = computed(() => items.value.filter(i => i.active && i.scheduleType !== 'prn'))
+const dueScheduledItems = computed(() => activeScheduledItems.value.filter(i => isDueOnDay(i, selectedDay.value)))
+const restScheduledItems = computed(() => activeScheduledItems.value.filter(i => !isDueOnDay(i, selectedDay.value)))
 const activePrnItems = computed(() => items.value.filter(i => i.active && i.scheduleType === 'prn'))
 
-/** 当日各药物各时段最新一条打卡映射: `${medId}:${slotKey}` -> MedLog */
 const daySlotLogMap = computed(() => {
   const map = new Map<string, MedLog>()
   for (const log of logs.value) {
@@ -116,7 +146,7 @@ const latestLogByMed = computed(() => {
 const daySummary = computed(() => {
   let totalSlots = 0
   let doneSlots = 0
-  for (const med of activeDailyItems.value) {
+  for (const med of dueScheduledItems.value) {
     const slots = med.slots.length ? med.slots : [{ key: 'morning', label: '早' }]
     totalSlots += slots.length
     for (const s of slots) {
@@ -129,18 +159,18 @@ const daySummary = computed(() => {
 })
 
 const last7DaysStrip = computed(() => {
-  const dailySlotTotal = activeDailyItems.value.reduce((acc, m) => acc + Math.max(1, m.slots.length), 0)
   const out: { day: string, short: string, done: number, total: number, pct: number }[] = []
   for (let i = 6; i >= 0; i--) {
     const d = dayjs().subtract(i, 'day')
     const ymd = d.format('YYYY-MM-DD')
+    const dueMeds = activeScheduledItems.value.filter(m => isDueOnDay(m, ymd))
+    const total = dueMeds.reduce((acc, m) => acc + Math.max(1, m.slots.length), 0)
     const doneKeys = new Set<string>()
     for (const log of logs.value) {
       if (log.day === ymd)
         doneKeys.add(`${log.medId}:${log.slotKey}`)
     }
     const done = doneKeys.size
-    const total = dailySlotTotal
     const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : (done > 0 ? 100 : 0)
     out.push({
       day: ymd,
@@ -203,7 +233,6 @@ function slotLabelOf(medId: number, slotKey: string) {
 function resolveTakenAtForDay(day: string) {
   if (day === todayStr.value)
     return Math.floor(Date.now() / 1000)
-  // 补录过去日期默认取当天中午 12:00
   return Math.floor(dayjs(`${day} 12:00:00`).valueOf() / 1000)
 }
 
@@ -325,220 +354,337 @@ function removeItem(item: MedItem) {
 </script>
 
 <template>
-  <view class="mx-auto max-w-920px px-3 pb-10 pt-3 sm:px-5">
-    <!-- 顶部健康状态总览卡片 -->
-    <view class="med-hero relative overflow-hidden rounded-20px p-4 text-white shadow-sm sm:p-5">
-      <view class="med-hero__glow" />
-      <view class="relative z-1 flex items-center justify-between gap-3">
-        <view class="min-w-0 flex-1">
-          <view class="flex items-center gap-2">
-            <text class="rounded-full bg-white/20 px-2.5 py-0.5 text-11px font-500">
-              {{ isToday ? '今日用药看板' : `${selectedDay} 补录视图` }}
-            </text>
-            <text v-if="daySummary.totalSlots > 0 && daySummary.doneSlots === daySummary.totalSlots" class="rounded-full bg-emerald-300/25 px-2 py-0.5 text-11px text-emerald-100 font-600">
-              今日已全部按时服用
-            </text>
-          </view>
-          <view class="mt-2 flex items-baseline gap-2">
-            <text class="text-28px font-700 leading-none">{{ daySummary.doneSlots }}</text>
-            <text class="text-14px text-white/80">/ {{ daySummary.totalSlots }} 次规律用药</text>
-          </view>
-          <view class="mt-2.5 h-6px w-full max-w-280px overflow-hidden rounded-full bg-white/20">
-            <view
-              class="h-full rounded-full bg-white transition-all duration-300"
-              :style="{ width: `${daySummary.pct}%` }"
-            />
-          </view>
-        </view>
-
-        <!-- 右侧进度环 + 添加按钮 -->
-        <view class="flex shrink-0 flex-col items-end gap-2">
-          <view class="h-56px w-56px flex flex-col items-center justify-center border-2 border-white/40 rounded-full bg-white/15 backdrop-blur-sm">
-            <text class="text-15px font-700 leading-none">{{ daySummary.pct }}%</text>
-            <text class="mt-0.5 text-10px text-white/80">完成度</text>
-          </view>
-          <view
-            class="flex cursor-pointer items-center gap-1 rounded-full bg-white px-3 py-1 text-12px text-emerald-700 font-600 shadow-sm active:scale-96"
-            @click="openCreate"
-          >
-            <view class="i-carbon-add text-14px" />
-            <text>加药</text>
-          </view>
-        </view>
-      </view>
-
-      <!-- 近 7 日依从性条 -->
-      <view v-if="items.length" class="relative z-1 mt-4 flex items-center justify-between gap-1.5 border-t border-white/15 pt-3">
-        <view
-          v-for="d in last7DaysStrip"
-          :key="d.day"
-          class="flex flex-1 cursor-pointer flex-col items-center gap-1 rounded-8px py-1 transition"
-          :class="selectedDay === d.day ? 'bg-white/20' : 'hover:bg-white/10'"
-          @click="selectedDay = d.day; activeTab = 'today'"
-        >
-          <view class="h-24px w-8px flex items-end overflow-hidden rounded-full bg-white/20">
-            <view class="w-full rounded-full bg-white transition-all" :style="{ height: `${Math.max(12, d.pct)}%` }" />
-          </view>
-          <text class="text-10px" :class="selectedDay === d.day ? 'text-white font-700' : 'text-white/75'">{{ d.short }}</text>
-        </view>
-      </view>
-    </view>
-
-    <!-- 分段导航栏 + 日期快速切换 -->
-    <view class="mt-3 flex flex-wrap items-center justify-between gap-2">
-      <view class="inline-flex rounded-12px bg-[var(--ot-fill)] p-1">
-        <view
-          v-for="t in ([
-            { id: 'today', label: '每日打卡' },
-            { id: 'history', label: `服药记录 (${logs.length})` },
-            { id: 'cabinet', label: `我的药箱 (${items.length})` },
-          ] as const)"
-          :key="t.id"
-          class="cursor-pointer rounded-9px px-3 py-1.5 text-12px transition"
-          :class="activeTab === t.id
-            ? 'bg-[var(--ot-card)] text-main font-600 shadow-sm'
-            : 'text-sub hover:text-main'"
-          @click="activeTab = t.id"
-        >
-          {{ t.label }}
-        </view>
-      </view>
-
-      <view v-if="activeTab === 'today'" class="inline-flex items-center gap-1 rounded-10px bg-[var(--ot-fill)] p-1">
-        <view
-          v-for="dc in DAY_CHOICES"
-          :key="dc.day"
-          class="cursor-pointer rounded-7px px-2.5 py-1 text-11px transition"
-          :class="selectedDay === dc.day
-            ? 'bg-[var(--ot-card)] text-[var(--wot-color-theme)] font-600 shadow-sm'
-            : 'text-muted hover:text-main'"
-          @click="selectedDay = dc.day"
-        >
-          {{ dc.label }}
-        </view>
-      </view>
-    </view>
-
-    <!-- 加载中 -->
-    <view v-if="loading" class="mt-6 rounded-16px bg-[var(--ot-card)] py-12 text-center text-13px text-muted">
-      正在同步药箱数据…
-    </view>
-
-    <!-- TAB 1: 每日打卡 -->
-    <view v-else-if="activeTab === 'today'" class="mt-3 space-y-3">
-      <!-- 空状态 -->
-      <view v-if="!activeDailyItems.length && !activePrnItems.length" class="rounded-18px bg-[var(--ot-card)] px-5 py-10 text-center shadow-sm">
-        <view class="mx-auto h-52px w-52px flex items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600">
-          <view class="i-carbon-medication text-28px" />
-        </view>
-        <view class="mt-3 text-15px text-main font-600">
-          药箱还是空的
-        </view>
-        <view class="mt-1 text-12px text-muted">
-          添加常用药后，每次吃药点一下即可完成打卡，再也不怕记混「今天到底吃没吃」
-        </view>
-        <view class="mt-4">
-          <wd-button type="primary" size="small" @click="openCreate">
-            添加第一种常用药
-          </wd-button>
-        </view>
-      </view>
-
-      <!-- 规律用药卡片 -->
-      <view v-if="activeDailyItems.length" class="space-y-2.5">
-        <view
-          v-for="med in activeDailyItems"
-          :key="med.id"
-          class="med-card relative overflow-hidden border border-[var(--ot-border)] rounded-16px bg-[var(--ot-card)] p-3.5 shadow-sm transition"
-        >
-          <view class="med-card__bar" :style="{ backgroundColor: COLOR_MAP[med.color].accent }" />
-
-          <view class="flex items-start justify-between gap-2.5 pl-2">
-            <view class="min-w-0 flex flex-1 items-center gap-2.5">
-              <view
-                class="h-38px w-38px flex shrink-0 items-center justify-center rounded-12px"
-                :style="{ backgroundColor: COLOR_MAP[med.color].softBg, color: COLOR_MAP[med.color].accent }"
-              >
-                <view :class="ICON_MAP[med.icon]" class="text-20px" />
-              </view>
-              <view class="min-w-0 flex-1">
-                <view class="flex flex-wrap items-center gap-1.5">
-                  <text class="truncate text-15px text-main font-600">{{ med.name }}</text>
-                  <text
-                    v-if="MEAL_LABEL[med.mealTiming]"
-                    class="rounded-6px bg-[var(--ot-fill)] px-1.5 py-0.5 text-10px text-sub font-500"
-                  >
-                    {{ MEAL_LABEL[med.mealTiming] }}
-                  </text>
-                  <text
-                    v-if="med.stock !== null"
-                    class="rounded-6px px-1.5 py-0.5 text-10px font-500"
-                    :class="med.stock <= 5 ? 'bg-rose-500/12 text-rose-500' : 'bg-[var(--ot-fill)] text-muted'"
-                  >
-                    余 {{ med.stock }} 次
-                  </text>
-                </view>
-                <view class="mt-0.5 flex flex-wrap items-center gap-x-2 text-12px text-muted">
-                  <text v-if="med.dosage">{{ med.dosage }}</text>
-                  <text v-if="med.note" class="truncate">· {{ med.note }}</text>
-                </view>
-              </view>
+  <ot-tool-layout :max-width="920">
+    <view class="box-border w-full overflow-x-hidden space-y-3">
+      <!-- 顶部健康状态总览卡片 -->
+      <view class="med-hero relative box-border w-full overflow-hidden rounded-20px p-4 text-white shadow-sm sm:p-5">
+        <view class="med-hero__glow" />
+        <view class="relative z-1 flex items-center justify-between gap-3">
+          <view class="min-w-0 flex-1">
+            <view class="flex flex-wrap items-center gap-1.5">
+              <text class="rounded-full bg-white/20 px-2.5 py-0.5 text-11px font-500">
+                {{ isToday ? '今日用药看板' : `${selectedDay} 补录视图` }}
+              </text>
+              <text v-if="daySummary.totalSlots > 0 && daySummary.doneSlots === daySummary.totalSlots" class="rounded-full bg-emerald-300/25 px-2 py-0.5 text-11px text-emerald-100 font-600">
+                已全部按时服用
+              </text>
             </view>
-
-            <view
-              class="i-carbon-edit shrink-0 cursor-pointer p-1 text-15px text-muted hover:text-main"
-              @click="openEdit(med)"
-            />
-          </view>
-
-          <!-- 时段打卡胶囊区 -->
-          <view class="mt-3 flex flex-wrap gap-2 pl-2">
-            <view
-              v-for="slot in (med.slots.length ? med.slots : [{ key: 'morning', label: '早' }])"
-              :key="slot.key"
-              class="flex cursor-pointer items-center gap-1.5 border rounded-12px px-3 py-2 text-12px transition active:scale-96"
-              :style="daySlotLogMap.has(`${med.id}:${slot.key}`)
-                ? {
-                  backgroundColor: COLOR_MAP[med.color].softBg,
-                  borderColor: COLOR_MAP[med.color].ring,
-                  color: COLOR_MAP[med.color].text,
-                }
-                : undefined"
-              :class="!daySlotLogMap.has(`${med.id}:${slot.key}`)
-                ? 'border-dashed border-[var(--ot-border)] bg-[var(--ot-fill)] text-sub hover:border-[var(--wot-color-theme)]'
-                : 'font-600'"
-              @click="handleSlotTap(med, slot.key, slot.label)"
-            >
+            <view class="mt-2 flex items-baseline gap-2">
+              <text class="text-28px font-700 leading-none">{{ daySummary.doneSlots }}</text>
+              <text class="text-13px text-white/85">/ {{ daySummary.totalSlots }} 次应服</text>
+            </view>
+            <view class="mt-2.5 h-6px w-full max-w-260px overflow-hidden rounded-full bg-white/20">
               <view
-                v-if="daySlotLogMap.has(`${med.id}:${slot.key}`)"
-                class="i-carbon-checkmark-filled text-15px"
+                class="h-full rounded-full bg-white transition-all duration-300"
+                :style="{ width: `${daySummary.pct}%` }"
               />
-              <view v-else class="i-carbon-circle-dash text-15px text-muted" />
-              <text>{{ slot.label }}</text>
-              <text v-if="daySlotLogMap.has(`${med.id}:${slot.key}`)" class="ot-mono text-11px opacity-85">
-                {{ formatTime(daySlotLogMap.get(`${med.id}:${slot.key}`)!.takenAt) }}
-              </text>
-              <text v-else-if="slot.time" class="ot-mono text-11px text-muted">
-                {{ slot.time }}
-              </text>
             </view>
+          </view>
+
+          <view class="flex shrink-0 flex-col items-end gap-2">
+            <view class="h-52px w-52px flex flex-col items-center justify-center border-2 border-white/40 rounded-full bg-white/15 backdrop-blur-sm">
+              <text class="text-14px font-700 leading-none">{{ daySummary.pct }}%</text>
+              <text class="mt-0.5 text-10px text-white/85">完成</text>
+            </view>
+            <view
+              class="flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-12px font-600 shadow-sm active:scale-96"
+              style="background: #ffffff; color: #047857;"
+              @click="openCreate"
+            >
+              <view class="i-carbon-add text-14px" />
+              <text>加药</text>
+            </view>
+          </view>
+        </view>
+
+        <!-- 近 7 日依从性条 -->
+        <view v-if="items.length" class="relative z-1 mt-4 flex items-center justify-between gap-1 border-t border-white/15 pt-3">
+          <view
+            v-for="d in last7DaysStrip"
+            :key="d.day"
+            class="min-w-0 flex flex-1 cursor-pointer flex-col items-center gap-1 rounded-8px py-1 transition"
+            :class="selectedDay === d.day ? 'bg-white/20' : 'hover:bg-white/10'"
+            @click="selectedDay = d.day; activeTab = 'today'"
+          >
+            <view class="h-22px w-7px flex items-end overflow-hidden rounded-full bg-white/20">
+              <view class="w-full rounded-full bg-white transition-all" :style="{ height: `${Math.max(12, d.pct)}%` }" />
+            </view>
+            <text class="text-10px" :class="selectedDay === d.day ? 'text-white font-700' : 'text-white/75'">{{ d.short }}</text>
           </view>
         </view>
       </view>
 
-      <!-- 按需/临时用药 -->
-      <view v-if="activePrnItems.length" class="pt-1">
-        <view class="mb-2 px-1 text-12px text-muted font-600">
-          按需 / 临时用药
-        </view>
-        <view class="space-y-2">
+      <!-- 分段导航栏 + 日期快速切换 -->
+      <view class="flex flex-wrap items-center justify-between gap-2">
+        <view class="box-border w-full flex rounded-12px bg-[var(--ot-fill)] p-1 sm:w-auto">
           <view
-            v-for="med in activePrnItems"
+            v-for="t in ([
+              { id: 'today', label: '每日打卡' },
+              { id: 'history', label: `记录 (${logs.length})` },
+              { id: 'cabinet', label: `药箱 (${items.length})` },
+            ] as const)"
+            :key="t.id"
+            class="flex-1 cursor-pointer truncate rounded-9px px-2.5 py-1.5 text-center text-12px transition sm:flex-none sm:px-3"
+            :class="activeTab === t.id
+              ? 'bg-[var(--ot-card)] text-main font-600 shadow-sm'
+              : 'text-sub hover:text-main'"
+            @click="activeTab = t.id"
+          >
+            {{ t.label }}
+          </view>
+        </view>
+
+        <view v-if="activeTab === 'today'" class="inline-flex items-center gap-1 rounded-10px bg-[var(--ot-fill)] p-1">
+          <view
+            v-for="dc in DAY_CHOICES"
+            :key="dc.day"
+            class="cursor-pointer rounded-7px px-2.5 py-1 text-11px transition"
+            :class="selectedDay === dc.day
+              ? 'bg-[var(--ot-card)] text-emerald-600 font-600 shadow-sm'
+              : 'text-muted hover:text-main'"
+            @click="selectedDay = dc.day"
+          >
+            {{ dc.label }}
+          </view>
+        </view>
+      </view>
+
+      <view v-if="loading" class="rounded-16px bg-[var(--ot-card)] py-12 text-center text-13px text-muted">
+        正在同步药箱数据…
+      </view>
+
+      <!-- TAB 1: 每日打卡 -->
+      <view v-else-if="activeTab === 'today'" class="space-y-3">
+        <view v-if="!activeScheduledItems.length && !activePrnItems.length" class="rounded-18px bg-[var(--ot-card)] px-5 py-10 text-center shadow-sm">
+          <view class="mx-auto h-52px w-52px flex items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600">
+            <view class="i-carbon-medication text-28px" />
+          </view>
+          <view class="mt-3 text-15px text-main font-600">
+            药箱还是空的
+          </view>
+          <view class="mt-1 text-12px text-muted">
+            添加常用药后，每次吃药点一下即可完成打卡，再也不怕记混「今天到底吃没吃」
+          </view>
+          <view class="mt-4 flex justify-center">
+            <view class="med-btn-primary" @click="openCreate">
+              添加第一种常用药
+            </view>
+          </view>
+        </view>
+
+        <!-- 今日应服药物卡片 -->
+        <view v-if="dueScheduledItems.length" class="space-y-2.5">
+          <view
+            v-for="med in dueScheduledItems"
             :key="med.id"
-            class="med-card relative flex items-center justify-between gap-3 overflow-hidden border border-[var(--ot-border)] rounded-16px bg-[var(--ot-card)] p-3.5 shadow-sm"
+            class="med-card relative box-border w-full overflow-hidden border border-[var(--ot-border)] rounded-16px bg-[var(--ot-card)] p-3.5 shadow-sm"
           >
             <view class="med-card__bar" :style="{ backgroundColor: COLOR_MAP[med.color].accent }" />
-            <view class="min-w-0 flex flex-1 items-center gap-2.5 pl-2">
+
+            <view class="flex items-start justify-between gap-2 pl-2">
+              <view class="min-w-0 flex flex-1 items-center gap-2.5">
+                <view
+                  class="h-38px w-38px flex shrink-0 items-center justify-center rounded-12px"
+                  :style="{ backgroundColor: COLOR_MAP[med.color].softBg, color: COLOR_MAP[med.color].accent }"
+                >
+                  <view :class="ICON_MAP[med.icon]" class="text-20px" />
+                </view>
+                <view class="min-w-0 flex-1">
+                  <view class="flex flex-wrap items-center gap-1.5">
+                    <text class="truncate text-15px text-main font-600">{{ med.name }}</text>
+                    <text
+                      v-if="MEAL_LABEL[med.mealTiming]"
+                      class="rounded-6px bg-[var(--ot-fill)] px-1.5 py-0.5 text-10px text-sub font-500"
+                    >
+                      {{ MEAL_LABEL[med.mealTiming] }}
+                    </text>
+                    <text
+                      v-if="med.scheduleType !== 'daily'"
+                      class="rounded-6px bg-[var(--ot-fill)] px-1.5 py-0.5 text-10px text-sub"
+                    >
+                      {{ scheduleLabel(med) }}
+                    </text>
+                    <text
+                      v-if="med.stock !== null"
+                      class="rounded-6px px-1.5 py-0.5 text-10px font-500"
+                      :class="med.stock <= 5 ? 'bg-rose-500/12 text-rose-500' : 'bg-[var(--ot-fill)] text-muted'"
+                    >
+                      余 {{ med.stock }} 次
+                    </text>
+                  </view>
+                  <view class="mt-0.5 flex flex-wrap items-center gap-x-2 text-12px text-muted">
+                    <text v-if="med.dosage">{{ med.dosage }}</text>
+                    <text v-if="med.note" class="truncate">· {{ med.note }}</text>
+                  </view>
+                </view>
+              </view>
+
+              <view
+                class="i-carbon-edit shrink-0 cursor-pointer p-1 text-15px text-muted hover:text-main"
+                @click="openEdit(med)"
+              />
+            </view>
+
+            <view class="mt-3 flex flex-wrap gap-2 pl-2">
+              <view
+                v-for="slot in (med.slots.length ? med.slots : [{ key: 'morning', label: '早' }])"
+                :key="slot.key"
+                class="flex cursor-pointer items-center gap-1.5 border rounded-12px px-3 py-2 text-12px transition active:scale-96"
+                :style="daySlotLogMap.has(`${med.id}:${slot.key}`)
+                  ? {
+                    backgroundColor: COLOR_MAP[med.color].softBg,
+                    borderColor: COLOR_MAP[med.color].ring,
+                    color: COLOR_MAP[med.color].text,
+                  }
+                  : undefined"
+                :class="!daySlotLogMap.has(`${med.id}:${slot.key}`)
+                  ? 'border-dashed border-[var(--ot-border)] bg-[var(--ot-fill)] text-sub'
+                  : 'font-600'"
+                @click="handleSlotTap(med, slot.key, slot.label)"
+              >
+                <view
+                  v-if="daySlotLogMap.has(`${med.id}:${slot.key}`)"
+                  class="i-carbon-checkmark-filled text-15px"
+                />
+                <view v-else class="i-carbon-circle-dash text-15px text-muted" />
+                <text>{{ slot.label }}</text>
+                <text v-if="daySlotLogMap.has(`${med.id}:${slot.key}`)" class="ot-mono text-11px opacity-85">
+                  {{ formatTime(daySlotLogMap.get(`${med.id}:${slot.key}`)!.takenAt) }}
+                </text>
+                <text v-else-if="slot.time" class="ot-mono text-11px text-muted">
+                  {{ slot.time }}
+                </text>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <!-- 今日无需服用的周期/星期药 -->
+        <view v-if="restScheduledItems.length" class="pt-1">
+          <view class="mb-1.5 px-1 text-11px text-muted font-600">
+            今日休息（非服药日）
+          </view>
+          <view class="space-y-2">
+            <view
+              v-for="med in restScheduledItems"
+              :key="med.id"
+              class="flex items-center justify-between gap-2 border border-[var(--ot-border)] rounded-14px bg-[var(--ot-card)] px-3.5 py-2.5 opacity-75"
+            >
+              <view class="min-w-0 flex items-center gap-2">
+                <view :class="ICON_MAP[med.icon]" class="text-16px text-muted" />
+                <text class="truncate text-13px text-main font-500">{{ med.name }}</text>
+                <text class="rounded-4px bg-[var(--ot-fill)] px-1.5 py-0.5 text-10px text-muted">
+                  {{ scheduleLabel(med) }}
+                </text>
+              </view>
+              <text class="shrink-0 text-11px text-muted">今日无需服用</text>
+            </view>
+          </view>
+        </view>
+
+        <!-- 按需/临时用药 -->
+        <view v-if="activePrnItems.length" class="pt-1">
+          <view class="mb-2 px-1 text-12px text-muted font-600">
+            按需 / 临时用药
+          </view>
+          <view class="space-y-2">
+            <view
+              v-for="med in activePrnItems"
+              :key="med.id"
+              class="med-card relative box-border w-full flex items-center justify-between gap-2.5 overflow-hidden border border-[var(--ot-border)] rounded-16px bg-[var(--ot-card)] p-3.5 shadow-sm"
+            >
+              <view class="med-card__bar" :style="{ backgroundColor: COLOR_MAP[med.color].accent }" />
+              <view class="min-w-0 flex flex-1 items-center gap-2.5 pl-2">
+                <view
+                  class="h-36px w-36px flex shrink-0 items-center justify-center rounded-12px"
+                  :style="{ backgroundColor: COLOR_MAP[med.color].softBg, color: COLOR_MAP[med.color].accent }"
+                >
+                  <view :class="ICON_MAP[med.icon]" class="text-19px" />
+                </view>
+                <view class="min-w-0 flex-1">
+                  <view class="flex items-center gap-1.5">
+                    <text class="truncate text-14px text-main font-600">{{ med.name }}</text>
+                    <text v-if="med.dosage" class="shrink-0 text-11px text-muted">{{ med.dosage }}</text>
+                  </view>
+                  <view class="mt-0.5 truncate text-11px text-muted">
+                    <text v-if="latestLogByMed.get(med.id)">
+                      上次：{{ formatSince(latestLogByMed.get(med.id)!.takenAt) }}（{{ isToday ? '今日' : '当日' }} {{ (dayLogsByMed.get(med.id) || []).length }} 次）
+                    </text>
+                    <text v-else>近期暂无服药记录</text>
+                  </view>
+                </view>
+              </view>
+
+              <view
+                class="shrink-0 cursor-pointer rounded-10px px-3 py-1.5 text-12px text-white font-600 shadow-sm active:scale-95"
+                :style="{ backgroundColor: COLOR_MAP[med.color].accent }"
+                @click="handlePrnCheckin(med)"
+              >
+                + 记一次
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- TAB 2: 服药记录时间线 -->
+      <view v-else-if="activeTab === 'history'" class="space-y-3">
+        <view v-if="!groupedHistory.length" class="rounded-16px bg-[var(--ot-card)] py-12 text-center text-13px text-muted">
+          近 35 天暂无服药打卡记录
+        </view>
+        <view v-for="group in groupedHistory" :key="group.day" class="border border-[var(--ot-border)] rounded-16px bg-[var(--ot-card)] p-3.5 shadow-sm">
+          <view class="mb-2 flex items-center justify-between border-b border-[var(--ot-border)] pb-2">
+            <text class="text-13px text-main font-600">{{ group.label }}</text>
+            <text class="text-11px text-muted">共 {{ group.items.length }} 次</text>
+          </view>
+          <view class="divide-y divide-[var(--ot-border)]">
+            <view v-for="log in group.items" :key="log.id" class="flex items-center justify-between gap-2 py-2.5">
+              <view class="min-w-0 flex flex-1 items-center gap-2.5">
+                <text class="ot-mono shrink-0 rounded-6px bg-[var(--ot-fill)] px-2 py-0.5 text-12px text-main font-600">
+                  {{ formatTime(log.takenAt) }}
+                </text>
+                <view class="min-w-0 flex-1">
+                  <view class="flex items-center gap-1.5">
+                    <text class="truncate text-13px text-main font-600">{{ log.medName || medMap.get(log.medId)?.name || '已删除药物' }}</text>
+                    <text v-if="slotLabelOf(log.medId, log.slotKey)" class="shrink-0 rounded-4px bg-emerald-500/12 px-1.5 py-0.2 text-10px text-emerald-600 font-500">
+                      {{ slotLabelOf(log.medId, log.slotKey) }}
+                    </text>
+                  </view>
+                  <view v-if="log.doseText || log.note" class="mt-0.5 truncate text-11px text-muted">
+                    {{ [log.doseText, log.note].filter(Boolean).join(' · ') }}
+                  </view>
+                </view>
+              </view>
+              <view
+                class="shrink-0 cursor-pointer rounded-6px px-2 py-1 text-11px text-muted hover:bg-rose-500/10 hover:text-rose-500"
+                @click="undoLog(log)"
+              >
+                撤销
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- TAB 3: 我的药箱 -->
+      <view v-else class="space-y-2.5">
+        <view class="flex items-center justify-between gap-2 px-1">
+          <text class="text-12px text-muted">管理常用药与服药周期</text>
+          <view class="med-btn-primary !px-3 !py-1.5 !text-12px" @click="openCreate">
+            + 新增药物
+          </view>
+        </view>
+        <view v-if="!items.length" class="rounded-16px bg-[var(--ot-card)] py-10 text-center text-13px text-muted">
+          暂无药物，点击右上角新增
+        </view>
+        <view
+          v-for="med in items"
+          :key="med.id"
+          class="border border-[var(--ot-border)] rounded-16px bg-[var(--ot-card)] p-3.5 shadow-sm"
+          :class="{ 'opacity-60': !med.active }"
+        >
+          <view class="flex items-center justify-between gap-2">
+            <view class="min-w-0 flex flex-1 items-center gap-2.5">
               <view
                 class="h-36px w-36px flex shrink-0 items-center justify-center rounded-12px"
                 :style="{ backgroundColor: COLOR_MAP[med.color].softBg, color: COLOR_MAP[med.color].accent }"
@@ -546,133 +692,44 @@ function removeItem(item: MedItem) {
                 <view :class="ICON_MAP[med.icon]" class="text-19px" />
               </view>
               <view class="min-w-0 flex-1">
-                <view class="flex items-center gap-1.5">
+                <view class="flex flex-wrap items-center gap-1.5">
                   <text class="truncate text-14px text-main font-600">{{ med.name }}</text>
-                  <text v-if="med.dosage" class="text-11px text-muted">{{ med.dosage }}</text>
-                </view>
-                <view class="mt-0.5 text-11px text-muted">
-                  <text v-if="latestLogByMed.get(med.id)">
-                    上次：{{ formatSince(latestLogByMed.get(med.id)!.takenAt) }}（{{ isToday ? '今日' : '当日' }} {{ (dayLogsByMed.get(med.id) || []).length }} 次）
+                  <text class="rounded-4px bg-[var(--ot-fill)] px-1.5 py-0.5 text-10px text-sub">
+                    {{ scheduleLabel(med) }}
                   </text>
-                  <text v-else>近期暂无服药记录</text>
-                </view>
-              </view>
-            </view>
-
-            <view
-              class="shrink-0 cursor-pointer rounded-10px px-3 py-1.5 text-12px text-white font-600 shadow-sm active:scale-95"
-              :style="{ backgroundColor: COLOR_MAP[med.color].accent }"
-              @click="handlePrnCheckin(med)"
-            >
-              + 记一次
-            </view>
-          </view>
-        </view>
-      </view>
-    </view>
-
-    <!-- TAB 2: 服药记录时间线 -->
-    <view v-else-if="activeTab === 'history'" class="mt-3 space-y-3">
-      <view v-if="!groupedHistory.length" class="rounded-16px bg-[var(--ot-card)] py-12 text-center text-13px text-muted">
-        近 35 天暂无服药打卡记录
-      </view>
-      <view v-for="group in groupedHistory" :key="group.day" class="border border-[var(--ot-border)] rounded-16px bg-[var(--ot-card)] p-3.5 shadow-sm">
-        <view class="mb-2 flex items-center justify-between border-b border-[var(--ot-border)] pb-2">
-          <text class="text-13px text-main font-600">{{ group.label }}</text>
-          <text class="text-11px text-muted">共 {{ group.items.length }} 次</text>
-        </view>
-        <view class="divide-y divide-[var(--ot-border)]">
-          <view v-for="log in group.items" :key="log.id" class="flex items-center justify-between gap-2 py-2.5">
-            <view class="min-w-0 flex items-center gap-2.5">
-              <text class="ot-mono shrink-0 rounded-6px bg-[var(--ot-fill)] px-2 py-0.5 text-12px text-main font-600">
-                {{ formatTime(log.takenAt) }}
-              </text>
-              <view class="min-w-0">
-                <view class="flex items-center gap-1.5">
-                  <text class="truncate text-13px text-main font-600">{{ log.medName || medMap.get(log.medId)?.name || '已删除药物' }}</text>
-                  <text v-if="slotLabelOf(log.medId, log.slotKey)" class="rounded-4px bg-emerald-500/12 px-1.5 py-0.2 text-10px text-emerald-600 font-500">
-                    {{ slotLabelOf(log.medId, log.slotKey) }}
+                  <text v-if="!med.active" class="rounded-4px bg-amber-500/15 px-1.5 py-0.5 text-10px text-amber-600">
+                    已停用
                   </text>
                 </view>
-                <view v-if="log.doseText || log.note" class="mt-0.5 truncate text-11px text-muted">
-                  {{ [log.doseText, log.note].filter(Boolean).join(' · ') }}
+                <view class="mt-0.5 truncate text-11px text-muted">
+                  {{ [med.dosage, MEAL_LABEL[med.mealTiming], med.stock !== null ? `余 ${med.stock} 次` : '', med.note].filter(Boolean).join(' · ') || '无额外备注' }}
                 </view>
               </view>
             </view>
-            <view
-              class="shrink-0 cursor-pointer rounded-6px px-2 py-1 text-11px text-muted hover:bg-rose-500/10 hover:text-rose-500"
-              @click="undoLog(log)"
-            >
-              撤销
+
+            <view class="flex shrink-0 items-center gap-1">
+              <view
+                class="cursor-pointer rounded-8px px-2 py-1 text-11px text-sub hover:bg-[var(--ot-fill)]"
+                @click="toggleActive(med)"
+              >
+                {{ med.active ? '停用' : '启用' }}
+              </view>
+              <view
+                class="i-carbon-edit cursor-pointer p-1.5 text-15px text-muted hover:text-emerald-600"
+                @click="openEdit(med)"
+              />
+              <view
+                class="i-carbon-trash-can cursor-pointer p-1.5 text-15px text-muted hover:text-rose-500"
+                @click="removeItem(med)"
+              />
             </view>
           </view>
         </view>
       </view>
+
+      <MedFormModal v-model="formOpen" :editing="editingItem" @saved="load" />
     </view>
-
-    <!-- TAB 3: 我的药箱 -->
-    <view v-else class="mt-3 space-y-2.5">
-      <view class="flex items-center justify-between px-1">
-        <text class="text-12px text-muted">管理常用药与每日服药时段</text>
-        <wd-button type="primary" size="small" @click="openCreate">
-          + 新增药物
-        </wd-button>
-      </view>
-      <view v-if="!items.length" class="rounded-16px bg-[var(--ot-card)] py-10 text-center text-13px text-muted">
-        暂无药物，点击右上角新增
-      </view>
-      <view
-        v-for="med in items"
-        :key="med.id"
-        class="border border-[var(--ot-border)] rounded-16px bg-[var(--ot-card)] p-3.5 shadow-sm"
-        :class="{ 'opacity-60': !med.active }"
-      >
-        <view class="flex items-center justify-between gap-2">
-          <view class="min-w-0 flex flex-1 items-center gap-2.5">
-            <view
-              class="h-36px w-36px flex shrink-0 items-center justify-center rounded-12px"
-              :style="{ backgroundColor: COLOR_MAP[med.color].softBg, color: COLOR_MAP[med.color].accent }"
-            >
-              <view :class="ICON_MAP[med.icon]" class="text-19px" />
-            </view>
-            <view class="min-w-0 flex-1">
-              <view class="flex items-center gap-1.5">
-                <text class="truncate text-14px text-main font-600">{{ med.name }}</text>
-                <text class="rounded-4px bg-[var(--ot-fill)] px-1.5 py-0.5 text-10px text-sub">
-                  {{ med.scheduleType === 'daily' ? `每日 ${med.slots.length} 次` : '按需' }}
-                </text>
-                <text v-if="!med.active" class="rounded-4px bg-amber-500/15 px-1.5 py-0.5 text-10px text-amber-600">
-                  已停用
-                </text>
-              </view>
-              <view class="mt-0.5 truncate text-11px text-muted">
-                {{ [med.dosage, MEAL_LABEL[med.mealTiming], med.stock !== null ? `余 ${med.stock} 次` : '', med.note].filter(Boolean).join(' · ') || '无额外备注' }}
-              </view>
-            </view>
-          </view>
-
-          <view class="flex shrink-0 items-center gap-1">
-            <view
-              class="cursor-pointer rounded-8px px-2 py-1 text-11px text-sub hover:bg-[var(--ot-fill)]"
-              @click="toggleActive(med)"
-            >
-              {{ med.active ? '停用' : '启用' }}
-            </view>
-            <view
-              class="i-carbon-edit cursor-pointer p-1.5 text-15px text-muted hover:text-[var(--wot-color-theme)]"
-              @click="openEdit(med)"
-            />
-            <view
-              class="i-carbon-trash-can cursor-pointer p-1.5 text-15px text-muted hover:text-rose-500"
-              @click="removeItem(med)"
-            />
-          </view>
-        </view>
-      </view>
-    </view>
-
-    <MedFormModal v-model="formOpen" :editing="editingItem" @saved="load" />
-  </view>
+  </ot-tool-layout>
 </template>
 
 <style lang="scss" scoped>
@@ -698,5 +755,18 @@ function removeItem(item: MedItem) {
   bottom: 12px;
   width: 4px;
   border-radius: 0 4px 4px 0;
+}
+
+.med-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: #059669;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
 }
 </style>
