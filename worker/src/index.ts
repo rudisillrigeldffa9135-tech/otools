@@ -11,6 +11,7 @@ import type { Env } from './lib'
 import * as admin from './admin'
 import * as anniversary from './anniversary'
 import * as auth from './auth'
+import * as bowel from './bowel'
 import * as calendar from './calendar'
 import * as dns from './dns'
 import * as drive from './drive'
@@ -19,6 +20,7 @@ import * as files from './files'
 import * as hospital from './hospital'
 import * as images from './images'
 import { ApiError, fail, now, ok } from './lib'
+import * as meds from './meds'
 import * as movie from './movie'
 import * as music from './music'
 import * as network from './network'
@@ -222,6 +224,22 @@ route('POST', '/api/hospital/images', hospital.uploadImage)
 route('GET', '/api/hospital/image', hospital.getImage)
 route('DELETE', '/api/hospital/image', hospital.deleteImage)
 route('POST', '/api/hospital/admissions/:id/purge-images', hospital.purgeAdmissionImages)
+
+// 吃药记录
+route('GET', '/api/meds/overview', meds.overview)
+route('POST', '/api/meds/items', meds.createItem)
+route('PUT', '/api/meds/items/:id', meds.updateItem)
+route('DELETE', '/api/meds/items/:id', meds.deleteItem)
+route('POST', '/api/meds/checkin', meds.checkin)
+route('DELETE', '/api/meds/logs/:id', meds.deleteLog)
+
+// 拉了吗？（排便与排尿记录）
+route('GET', '/api/bowel/overview', bowel.overview)
+route('POST', '/api/bowel/logs', bowel.createLog)
+route('DELETE', '/api/bowel/logs/:id', bowel.deleteLog)
+route('POST', '/api/bowel/images', bowel.uploadImage)
+route('GET', '/api/bowel/image', bowel.getImage)
+route('DELETE', '/api/bowel/image', bowel.deleteImage)
 
 route('GET', '/api/ip', network.myIp)
 route('GET', '/api/dns', dns.lookup)

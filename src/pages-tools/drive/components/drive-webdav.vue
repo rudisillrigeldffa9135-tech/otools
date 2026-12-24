@@ -182,13 +182,19 @@ function remove(item: IWebdavToken) {
         <view class="text-emerald-600 font-600 dark:text-emerald-400">
           凭证「{{ created.name }}」创建成功（密码仅展示一次，请立即保存）：
         </view>
-        <view class="mt-2 flex items-center justify-between gap-2">
-          <text class="ot-mono break-all text-main">账号：{{ created.username }}</text>
-          <text class="shrink-0 cursor-pointer text-[var(--wot-color-theme)]" @click="copyText(created.username)">复制</text>
+        <view
+          class="mt-2 flex cursor-pointer items-center justify-between gap-2 rounded-6px px-1.5 py-1 transition active:bg-emerald-500/15 hover:bg-emerald-500/10"
+          @click="copyText(created.username)"
+        >
+          <text class="ot-mono break-all text-main" selectable>账号：{{ created.username }}</text>
+          <text class="shrink-0 text-[var(--wot-color-theme)] font-500">点击复制</text>
         </view>
-        <view class="mt-1 flex items-center justify-between gap-2">
-          <text class="ot-mono break-all text-main">密码：{{ created.secret }}</text>
-          <text class="shrink-0 cursor-pointer text-[var(--wot-color-theme)]" @click="copyText(created.secret)">复制</text>
+        <view
+          class="mt-1 flex cursor-pointer items-center justify-between gap-2 rounded-6px px-1.5 py-1 transition active:bg-emerald-500/15 hover:bg-emerald-500/10"
+          @click="copyText(created.secret)"
+        >
+          <text class="ot-mono break-all text-main" selectable>密码：{{ created.secret }}</text>
+          <text class="shrink-0 text-[var(--wot-color-theme)] font-500">点击复制</text>
         </view>
       </view>
 
@@ -299,8 +305,16 @@ function remove(item: IWebdavToken) {
                 {{ item.readonly ? '只读' : '读写' }}
               </text>
             </view>
-            <view class="ot-mono mt-0.5 truncate text-11px text-muted">
-              {{ item.username }} · 目录：{{ item.rootName }}
+            <view class="mt-0.5 flex items-center gap-1.5 text-11px text-muted">
+              <view
+                class="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-4px px-1 py-0.5 -ml-1 active:bg-[var(--ot-fill)] hover:bg-[var(--ot-fill)]"
+                title="点击复制账号"
+                @click="copyText(item.username)"
+              >
+                <text class="ot-mono truncate text-sub">{{ item.username }}</text>
+                <view class="i-carbon-copy shrink-0 text-12px text-[var(--wot-color-theme)]" />
+              </view>
+              <text class="shrink-0 truncate">· 目录：{{ item.rootName }}</text>
             </view>
             <view class="mt-0.5 text-11px text-muted">
               {{ item.lastUsedAt ? `最近使用 ${dayjs(item.lastUsedAt * 1000).format('MM-DD HH:mm')}` : '尚未使用' }}
