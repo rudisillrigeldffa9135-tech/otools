@@ -310,5 +310,31 @@ export default function pwaPlugin(options: PwaOptions): Plugin {
         this.emitFile({ type: 'asset', fileName: `t/${id}/icon.svg`, source: asset.icon })
       }
     },
+    writeBundle(outputOptions) {
+      const outDir = outputOptions.dir || path.resolve(process.cwd(), 'dist/build/h5')
+      const rootHtmlPath = path.join(outDir, 'index.html')
+      if (!fs.existsSync(rootHtmlPath))
+        return
+      const rootHtml = fs.readFileSync(rootHtmlPath, 'utf-8')
+      for (const t of toolMetas) {
+        const safeName = escapeXml(t.name)
+        const base = options.base
+        let html = rootHtml
+        html = html.replace(/<link[^>]+rel=["']manifest["'][^>]*>/i, `<link rel="manifest" href="${base}t/${t.id}/manifest.webmanifest">`)
+        html = html.replace(/<link[^>]+rel=["']apple-touch-icon["'][^>]*>/i, `<link rel="apple-touch-icon" href="${base}t/${t.id}/icon.svg">`)
+        html = html.replace(/<title>[^<]*<\/title>/i, `<title>${safeName}</title>`)
+        if (/<meta[^>]+name=["']apple-mobile-web-app-title["'][^>]*>/i.test(html))
+          html = html.replace(/<meta[^>]+name=["']apple-mobile-web-app-title["'][^>]*>/i, `<meta name="apple-mobile-web-app-title" content="${safeName}">`)
+        else
+          html = html.replace('</head>', `<meta name="apple-mobile-web-app-title" content="${safeName}"></head>`)
+        if (/<meta[^>]+name=["']theme-color["'][^>]*>/i.test(html))
+          html = html.replace(/<meta[^>]+name=["']theme-color["'][^>]*>/i, `<meta name="theme-color" content="${t.color}">`)
+        else
+          html = html.replace('</head>', `<meta name="theme-color" content="${t.color}"></head>`)
+        const dir = path.join(outDir, 't', t.id)
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, 'index.html'), html, 'utf-8')
+      }
+    },
   }
 }
