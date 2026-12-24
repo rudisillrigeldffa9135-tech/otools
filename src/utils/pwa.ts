@@ -33,8 +33,20 @@ export function setupPwa() {
   if (typeof window === 'undefined')
     return
   installed.value = detectStandalone()
+
+  // 独立安装的 PWA 启动兜底：若系统丢弃了 hash，仅保留 ?tool=<id>，自动跳到对应工具首页
+  try {
+    const toolId = new URLSearchParams(window.location.search).get('tool')
+    if (toolId && /^[a-z0-9-]+$/i.test(toolId)) {
+      const targetHash = `#/pages-tools/${toolId}/index`
+      if (!window.location.hash.startsWith(targetHash))
+        window.location.replace(`${window.location.origin}/${targetHash}`)
+    }
+  }
+  catch {}
+
   window.addEventListener('beforeinstallprompt', (e) => {
-    // 不弹浏览器自带的安装横幅，改为在「我的」页面里手动安装
+    // 不弹浏览器自带的安装横幅，改为在页面内手动触发安装
     e.preventDefault()
     installEvent.value = e as BeforeInstallPromptEvent
   })
@@ -53,6 +65,50 @@ export function setupPwa() {
   }
 }
 
+/** 动态切换为当前工具的独立 PWA manifest（使桌面图标直达该工具首页） */
+export function setToolManifest(tool: { id: string, name: string, desc: string }, color = '#4f6ef7') {
+  if (typeof document === 'undefined')
+    return
+  const params = new URLSearchParams({
+    id: tool.id,
+    name: tool.name,
+    desc: tool.desc || '',
+    color,
+  })
+  const href = `${import.meta.env.BASE_URL}pwa/manifest.webmanifest?${params.toString()}`
+  let link = document.querySelector('link[rel="manifest"]') as HTMLLinkElement | null
+  if (!link) {
+    link = document.createElement('link')
+    link.rel = 'manifest'
+    document.head.appendChild(link)
+  }
+  link.href = href
+
+  let appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]') as HTMLMetaElement | null
+  if (!appleTitle) {
+    appleTitle = document.createElement('meta')
+    appleTitle.name = 'apple-mobile-web-app-title'
+    document.head.appendChild(appleTitle)
+  }
+  appleTitle.content = tool.name
+
+  const themeMeta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null
+  if (themeMeta)
+    themeMeta.content = color
+}
+
+/** 恢复站点默认的 PWA manifest */
+export function resetToolManifest() {
+  if (typeof document === 'undefined')
+    return
+  const link = document.querySelector('link[rel="manifest"]') as HTMLLinkElement | null
+  if (link)
+    link.href = `${import.meta.env.BASE_URL}manifest.webmanifest`
+  const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]') as HTMLMetaElement | null
+  if (appleTitle)
+    appleTitle.content = 'OTools'
+}
+
 /** 弹出浏览器的安装确认框，返回是否安装 */
 export async function promptInstall() {
   const e = installEvent.value
@@ -63,4 +119,24 @@ export async function promptInstall() {
   // 安装提示只能使用一次
   installEvent.value = null
   return outcome === 'accepted'
+}
+
+/** 引导用户将当前工具独立安装为 PWA 应用 */
+export async function installCurrentTool(tool: { id: string, name: string, desc: string }, color = '#4f6ef7') {
+  setToolManifest(tool, color)
+  if (installEvent.value) {
+    const ok = await promptInstall()
+    if (ok)
+      uni.showToast({ title: `已安装「${tool.name}」`, icon: 'success' })
+    return
+  }
+  const content = isIos
+    ? `请点击 Safari 底部「分享」按钮，选择「添加到主屏幕」，即可将「${tool.name}」独立安装到桌面，点开直达此工具首页。`
+    : `请点击浏览器右上角菜单（⋮），选择「安装应用」或「添加到主屏幕」，即可将「${tool.name}」独立安装到桌面，点开直达此工具首页。`
+  uni.showModal({
+    title: `安装「${tool.name}」为桌面应用`,
+    content,
+    showCancel: false,
+    confirmText: '知道了',
+  })
 }

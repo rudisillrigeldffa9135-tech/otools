@@ -50,8 +50,8 @@ function createServiceWorker(o: PwaOptions, version: string) {
 const CACHE = 'otools-${version}'
 const BASE = ${JSON.stringify(o.base)}
 const SHELL = [BASE, BASE + 'manifest.webmanifest', BASE + 'static/pwa/icon-192.png']
-/** 不经过缓存的路径：接口、短链跳转、快传纯文本 */
-const BYPASS = ['api/', 's/', 'r/'].map(p => BASE + p)
+/** 不经过缓存的路径：接口、短链跳转、快传纯文本、动态工具 PWA manifest */
+const BYPASS = ['api/', 's/', 'r/', 'pwa/'].map(p => BASE + p)
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()))

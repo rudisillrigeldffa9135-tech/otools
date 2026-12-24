@@ -415,6 +415,40 @@ export default {
     const siteCfg = await site.getSiteConfig(env)
     if (site.isShareHostRequest(url, siteCfg) && !site.isAllowedOnShareHost(req.method, pathname))
       return fail(403, '外链域名仅限公开分享访问，请使用管理域名')
+    // 动态生成单个工具的独立 PWA manifest，使安装到桌面后点开直达对应工具首页
+    if (pathname === '/pwa/manifest.webmanifest' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const id = (url.searchParams.get('id') || '').trim()
+      if (!/^[a-z0-9-]+$/i.test(id))
+        return fail(400, 'invalid tool id')
+      const name = (url.searchParams.get('name') || id).slice(0, 40)
+      const desc = (url.searchParams.get('desc') || `${name} - OTools`).slice(0, 200)
+      const rawColor = (url.searchParams.get('color') || '#4f6ef7').trim()
+      const themeColor = /^#[0-9a-f]{3,8}$/i.test(rawColor) ? rawColor : '#4f6ef7'
+      const manifest = {
+        id: `/?tool=${id}`,
+        name: `${name} - OTools`,
+        short_name: name,
+        description: desc,
+        lang: 'zh-CN',
+        start_url: `/?tool=${id}#/pages-tools/${id}/index`,
+        scope: '/',
+        display: 'standalone',
+        orientation: 'any',
+        theme_color: themeColor,
+        background_color: '#f5f6f8',
+        icons: [
+          { src: '/static/pwa/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/static/pwa/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/static/pwa/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      }
+      return new Response(JSON.stringify(manifest, null, 2), {
+        headers: {
+          'content-type': 'application/manifest+json; charset=utf-8',
+          'cache-control': 'public, max-age=3600',
+        },
+      })
+    }
     if (pathname === '/api' || pathname.startsWith('/api/'))
       return handleApi(req, env, pathname)
     // 轻网盘分享短链：/d/<code> 跳转到分享页
