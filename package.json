@@ -162,6 +162,7 @@
     "@dcloudio/vite-plugin-uni": "3.0.0-4070620250821001",
     "@iconify-json/carbon": "^1.2.4",
     "@iconify/utils": "^3.0.2",
+    "@resvg/resvg-wasm": "^2.6.2",
     "@types/crypto-js": "^4.2.2",
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^20.17.9",

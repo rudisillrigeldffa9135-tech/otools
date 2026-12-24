@@ -415,13 +415,27 @@ export default {
     const siteCfg = await site.getSiteConfig(env)
     if (site.isShareHostRequest(url, siteCfg) && !site.isAllowedOnShareHost(req.method, pathname))
       return fail(403, '外链域名仅限公开分享访问，请使用管理域名')
-    // 独立工具 PWA 入口：/t/:id 或 /t/:id/
-    // 返回带有该工具专属 manifest / icon / title 的 HTML，保证浏览器以独立 scope 安装且使用工具专属图标
-    const toolEntry = pathname.match(/^\/t\/([a-z0-9-]+)\/?$/i)
+    // 独立工具 PWA 入口与 manifest：/t/:id/、/t/:id/manifest.webmanifest
+    const toolManifest = pathname.match(/^\/t\/([a-z0-9-]+)\/manifest\.webmanifest$/i)
+    if (toolManifest && (req.method === 'GET' || req.method === 'HEAD')) {
+      const mfRes = await env.ASSETS.fetch(req)
+      if (!mfRes.ok)
+        return mfRes
+      return new Response(mfRes.body, {
+        headers: {
+          'content-type': 'application/manifest+json; charset=utf-8',
+          'cache-control': 'public, max-age=3600',
+        },
+      })
+    }
+    const toolEntry = pathname.match(/^\/t\/([a-z0-9-]+)(\/)?$/i)
     if (toolEntry && (req.method === 'GET' || req.method === 'HEAD')) {
       const id = toolEntry[1]
+      // 强制规范末尾斜杠，保证 location.pathname 与 manifest scope/start_url 一致
+      if (!toolEntry[2])
+        return Response.redirect(`${url.origin}/t/${id}/${url.search}`, 301)
       const [htmlRes, mfRes] = await Promise.all([
-        env.ASSETS.fetch(new Request(`${url.origin}/index.html`)),
+        env.ASSETS.fetch(new Request(`${url.origin}/`)),
         env.ASSETS.fetch(new Request(`${url.origin}/t/${id}/manifest.webmanifest`)),
       ])
       if (htmlRes.ok && mfRes.ok) {
@@ -429,8 +443,9 @@ export default {
         const toolName = (mf?.short_name || id).replace(/[<>&"]/g, '')
         const themeColor = mf?.theme_color && /^#[0-9a-f]{3,8}$/i.test(mf.theme_color) ? mf.theme_color : '#4f6ef7'
         let html = await htmlRes.text()
+        html = html.replace(/<link[^>]+rel=["']icon["'][^>]*>/i, `<link rel="icon" href="/t/${id}/icon.svg" type="image/svg+xml" />`)
         html = html.replace(/<link[^>]+rel=["']manifest["'][^>]*>/i, `<link rel="manifest" href="/t/${id}/manifest.webmanifest">`)
-        html = html.replace(/<link[^>]+rel=["']apple-touch-icon["'][^>]*>/i, `<link rel="apple-touch-icon" href="/t/${id}/icon.svg">`)
+        html = html.replace(/<link[^>]+rel=["']apple-touch-icon["'][^>]*>/i, `<link rel="apple-touch-icon" href="/t/${id}/icon-192.png">`)
         html = html.replace(/<title>[^<]*<\/title>/i, `<title>${toolName}</title>`)
         if (/<meta[^>]+name=["']apple-mobile-web-app-title["'][^>]*>/i.test(html))
           html = html.replace(/<meta[^>]+name=["']apple-mobile-web-app-title["'][^>]*>/i, `<meta name="apple-mobile-web-app-title" content="${toolName}">`)

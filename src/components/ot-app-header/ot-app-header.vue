@@ -6,6 +6,9 @@ import { useAppStore } from '@/store/app'
 import { customTabbarList } from '@/tabbar/config'
 import { getToolByPath } from '@/tools/registry'
 import { currRoute, HOME_PAGE } from '@/utils'
+// #ifdef H5
+import { exitToolPath } from '@/utils/pwa'
+// #endif
 
 const appStore = useAppStore()
 const navs = customTabbarList.map(item => ({ text: item.text, icon: item.icon, path: `/${item.pagePath}` }))
@@ -38,16 +41,26 @@ function isActive(navPath: string) {
 }
 
 function go(navPath: string) {
+  // #ifdef H5
+  if (exitToolPath(navPath))
+    return
+  // #endif
   if (!isActive(navPath))
     uni.switchTab({ url: navPath })
 }
 
 function goBack() {
   // 直接通过链接打开工具页时没有上一页，回到首页
-  if (getCurrentPages().length > 1)
+  if (getCurrentPages().length > 1) {
     uni.navigateBack()
-  else
+  }
+  else {
+    // #ifdef H5
+    if (exitToolPath(HOME_PAGE))
+      return
+    // #endif
     uni.switchTab({ url: HOME_PAGE })
+  }
 }
 </script>
 

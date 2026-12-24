@@ -2,16 +2,16 @@ import type { Plugin } from 'vite'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import { initWasm, Resvg } from '@resvg/resvg-wasm'
 
 /**
  * H5 的 PWA 支持：
  * 1. 生成站点根目录的 manifest.webmanifest 与 Service Worker（sw.js）
- * 2. 自动为 src/pages-tools/<id>/meta.ts 下的每个工具生成独立 PWA 图标与 manifest：
+ * 2. 自动为 src/pages-tools/<id>/meta.ts 下的每个工具生成独立 PWA 资源：
  *    - t/<id>/icon.svg（读取 @iconify-json/carbon 真实图标 + 分类主题色）
- *    - t/<id>/manifest.webmanifest（独立的 id / start_url / scope: /t/<id>/，避免与主站 OTools scope='/' 冲突）
- *
- * 图标在 src/static/pwa/（由 icon.svg 导出），随 static 目录一起发布到 /static/pwa/
- * sw.js 必须放在根目录，才能接管整个站点；注册代码见 src/utils/pwa.ts（仅生产环境注册）
+ *    - t/<id>/icon-192.png / icon-512.png / icon-maskable-512.png（构建期由 resvg-wasm 栅格化为真实 PNG，满足 Android WebAPK 与 iOS apple-touch-icon 硬性要求）
+ *    - t/<id>/manifest.webmanifest（独立的 id / start_url / scope: /t/<id>/）
+ *    - t/<id>/index.html（独立入口 HTML，首字节即指向该工具 manifest/icon/title）
  */
 interface PwaOptions {
   /** 站点部署路径，对应 VITE_APP_PUBLIC_BASE */
@@ -42,6 +42,21 @@ const CATEGORY_COLORS: Record<string, string> = {
   life: '#f97316',
   convert: '#8b5cf6',
   generate: '#ef4444',
+}
+
+let wasmReady: Promise<void> | null = null
+function ensureResvgWasm() {
+  if (!wasmReady) {
+    const wasmPath = path.resolve(process.cwd(), 'node_modules/@resvg/resvg-wasm/index_bg.wasm')
+    wasmReady = initWasm(fs.readFileSync(wasmPath))
+  }
+  return wasmReady
+}
+
+function renderSvgToPng(svg: string, width: number): Uint8Array {
+  const resvg = new Resvg(svg, { fitTo: { mode: 'width', value: width } })
+  const rendered = resvg.render()
+  return rendered.asPng()
 }
 
 function escapeXml(s: string) {
@@ -87,14 +102,20 @@ function collectToolMetas(): ToolManifestMeta[] {
   return out
 }
 
-function createToolIconSvg(tool: ToolManifestMeta, icons: Record<string, { body: string, width?: number, height?: number }>) {
+function createToolIconSvg(
+  tool: ToolManifestMeta,
+  icons: Record<string, { body: string, width?: number, height?: number }>,
+  maskable = false,
+) {
   const iconName = tool.icon.replace(/^i-carbon-/, '')
   const entry = icons[iconName] || icons.tools || icons.apps
   const w = entry?.width || 32
   const h = entry?.height || 32
   const body = (entry?.body || `<circle cx="16" cy="16" r="10" fill="currentColor"/>`)
     .replace(/currentColor/g, '#ffffff')
-  const pad = 112
+  // maskable 图标必须全出血直角底色且内容留在中心 60% 安全区内
+  const pad = maskable ? 132 : 108
+  const rx = maskable ? 0 : 112
   const innerSize = 512 - pad * 2
   const scale = innerSize / Math.max(w, h)
   const tx = (512 - w * scale) / 2
@@ -105,10 +126,10 @@ function createToolIconSvg(tool: ToolManifestMeta, icons: Record<string, { body:
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="${tool.color}" />
-      <stop offset="100%" stop-color="${tool.color}" stop-opacity="0.82" />
+      <stop offset="100%" stop-color="${tool.color}" stop-opacity="0.85" />
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect width="512" height="512" rx="${rx}" fill="url(#bg)" />
   <g transform="translate(${tx.toFixed(2)}, ${ty.toFixed(2)}) scale(${scale.toFixed(4)})" color="#ffffff">
     ${body}
   </g>
@@ -117,7 +138,6 @@ function createToolIconSvg(tool: ToolManifestMeta, icons: Record<string, { body:
 
 function createToolManifest(base: string, tool: ToolManifestMeta) {
   const scope = `${base}t/${tool.id}/`
-  const iconUrl = `${scope}icon.svg`
   return {
     id: scope,
     name: `${tool.name} - OTools`,
@@ -131,9 +151,9 @@ function createToolManifest(base: string, tool: ToolManifestMeta) {
     theme_color: tool.color,
     background_color: '#f5f6f8',
     icons: [
-      { src: iconUrl, sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
-      { src: iconUrl, sizes: '192x192', type: 'image/svg+xml', purpose: 'any' },
-      { src: iconUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' },
+      { src: `${scope}icon-192.png`, sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: `${scope}icon-512.png`, sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: `${scope}icon-maskable-512.png`, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
   }
 }
@@ -266,35 +286,44 @@ export default function pwaPlugin(options: PwaOptions): Plugin {
   const manifest = JSON.stringify(createManifest(options), null, 2)
   const toolMetas = collectToolMetas()
   const carbonIcons = loadCarbonIcons()
-  const toolAssetMap = new Map<string, { manifest: string, icon: string }>()
+  const toolAssetMap = new Map<string, { manifest: string, iconSvg: string, maskableSvg: string }>()
   for (const t of toolMetas) {
     toolAssetMap.set(t.id, {
       manifest: JSON.stringify(createToolManifest(options.base, t), null, 2),
-      icon: createToolIconSvg(t, carbonIcons),
+      iconSvg: createToolIconSvg(t, carbonIcons, false),
+      maskableSvg: createToolIconSvg(t, carbonIcons, true),
     })
   }
 
   return {
     name: 'otools-pwa',
     configureServer(server) {
-      server.middlewares.use((req, res, next) => {
+      server.middlewares.use(async (req, res, next) => {
         const reqPath = req.url?.split('?')[0] || ''
         if (reqPath === `${options.base}manifest.webmanifest`) {
           res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8')
           res.end(manifest)
           return
         }
-        const tm = reqPath.match(new RegExp(`^${options.base}t/([a-z0-9-]+)/(manifest\\.webmanifest|icon\\.svg)$`, 'i'))
+        const tm = reqPath.match(new RegExp(`^${options.base}t/([a-z0-9-]+)/(manifest\\.webmanifest|icon\\.svg|icon-192\\.png|icon-512\\.png|icon-maskable-512\\.png)$`, 'i'))
         if (tm) {
           const asset = toolAssetMap.get(tm[1])
           if (asset) {
-            if (tm[2] === 'icon.svg') {
+            const file = tm[2]
+            if (file === 'icon.svg') {
               res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8')
-              res.end(asset.icon)
+              res.end(asset.iconSvg)
             }
-            else {
+            else if (file === 'manifest.webmanifest') {
               res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8')
               res.end(asset.manifest)
+            }
+            else {
+              await ensureResvgWasm()
+              const svg = file === 'icon-maskable-512.png' ? asset.maskableSvg : asset.iconSvg
+              const width = file === 'icon-192.png' ? 192 : 512
+              res.setHeader('Content-Type', 'image/png')
+              res.end(renderSvgToPng(svg, width))
             }
             return
           }
@@ -302,12 +331,16 @@ export default function pwaPlugin(options: PwaOptions): Plugin {
         next()
       })
     },
-    generateBundle() {
+    async generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: manifest })
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: createServiceWorker(options, Date.now().toString(36)) })
+      await ensureResvgWasm()
       for (const [id, asset] of toolAssetMap.entries()) {
         this.emitFile({ type: 'asset', fileName: `t/${id}/manifest.webmanifest`, source: asset.manifest })
-        this.emitFile({ type: 'asset', fileName: `t/${id}/icon.svg`, source: asset.icon })
+        this.emitFile({ type: 'asset', fileName: `t/${id}/icon.svg`, source: asset.iconSvg })
+        this.emitFile({ type: 'asset', fileName: `t/${id}/icon-192.png`, source: renderSvgToPng(asset.iconSvg, 192) })
+        this.emitFile({ type: 'asset', fileName: `t/${id}/icon-512.png`, source: renderSvgToPng(asset.iconSvg, 512) })
+        this.emitFile({ type: 'asset', fileName: `t/${id}/icon-maskable-512.png`, source: renderSvgToPng(asset.maskableSvg, 512) })
       }
     },
     writeBundle(outputOptions) {
@@ -320,8 +353,9 @@ export default function pwaPlugin(options: PwaOptions): Plugin {
         const safeName = escapeXml(t.name)
         const base = options.base
         let html = rootHtml
+        html = html.replace(/<link[^>]+rel=["']icon["'][^>]*>/i, `<link rel="icon" href="${base}t/${t.id}/icon.svg" type="image/svg+xml" />`)
         html = html.replace(/<link[^>]+rel=["']manifest["'][^>]*>/i, `<link rel="manifest" href="${base}t/${t.id}/manifest.webmanifest">`)
-        html = html.replace(/<link[^>]+rel=["']apple-touch-icon["'][^>]*>/i, `<link rel="apple-touch-icon" href="${base}t/${t.id}/icon.svg">`)
+        html = html.replace(/<link[^>]+rel=["']apple-touch-icon["'][^>]*>/i, `<link rel="apple-touch-icon" href="${base}t/${t.id}/icon-192.png">`)
         html = html.replace(/<title>[^<]*<\/title>/i, `<title>${safeName}</title>`)
         if (/<meta[^>]+name=["']apple-mobile-web-app-title["'][^>]*>/i.test(html))
           html = html.replace(/<meta[^>]+name=["']apple-mobile-web-app-title["'][^>]*>/i, `<meta name="apple-mobile-web-app-title" content="${safeName}">`)

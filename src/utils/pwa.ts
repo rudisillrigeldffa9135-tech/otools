@@ -43,12 +43,17 @@ export function setupPwa() {
   installed.value = detectStandalone()
   currentManifestToolId.value = getToolIdFromPathname()
 
-  // 在独立工具入口 /t/<id>/ 启动时，保留 pathname（确保 manifest scope 不变）并切换到对应工具 hash 路由
+  // 在独立工具入口 /t/<id>/ 启动时，仅当 hash 为空/根路径时才补上该工具首页 hash
+  // 若用户已显式导航到其它页面（如 #/pages/index/index），绝不劫持回工具页
   const pathToolId = getToolIdFromPathname()
   if (pathToolId) {
+    const h = window.location.hash
+    const isEmptyOrRoot = !h || h === '#' || h === '#/' || h === '#/index'
     const targetHash = `#/pages-tools/${pathToolId}/index`
-    if (!window.location.hash.startsWith(targetHash))
+    if (isEmptyOrRoot)
       window.history.replaceState(null, '', `/t/${pathToolId}/${window.location.search}${targetHash}`)
+    else if (!h.startsWith(`#/pages-tools/${pathToolId}/`) && !installed.value)
+      window.history.replaceState(null, '', `/${h}`)
   }
   else {
     // 兼容旧的 ?tool=<id> 兜底跳转
@@ -81,40 +86,25 @@ export function setupPwa() {
   }
 }
 
-/** 将 /t/<id>/icon.svg 渲染为 180x180 PNG Data URL，供 iOS apple-touch-icon 使用 */
-function updateAppleTouchIconFromSvg(svgUrl: string) {
-  try {
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => {
-      const canvas = document.createElement('canvas')
-      canvas.width = 180
-      canvas.height = 180
-      const ctx = canvas.getContext('2d')
-      if (!ctx)
-        return
-      ctx.drawImage(img, 0, 0, 180, 180)
-      const pngUrl = canvas.toDataURL('image/png')
-      let appleIcon = document.querySelector('link[rel="apple-touch-icon"]') as HTMLLinkElement | null
-      if (!appleIcon) {
-        appleIcon = document.createElement('link')
-        appleIcon.rel = 'apple-touch-icon'
-        document.head.appendChild(appleIcon)
-      }
-      appleIcon.href = pngUrl
-    }
-    img.src = svgUrl
+/** 若当前处于独立工具路径 /t/<id>/，退出到主站根路径（返回首页/tab页后刷新不再跳回工具页） */
+export function exitToolPath(hashPath: string) {
+  if (typeof window === 'undefined')
+    return false
+  if (getToolIdFromPathname() && !installed.value) {
+    const normalized = hashPath.startsWith('#') ? hashPath : `#${hashPath}`
+    window.location.assign(`${window.location.origin}/${normalized}`)
+    return true
   }
-  catch {}
+  return false
 }
 
-/** 动态切换为当前工具的独立 PWA manifest（使用 /t/<id>/ 独立路径与专属图标） */
+/** 动态切换为当前工具的独立 PWA manifest（使用 /t/<id>/ 独立路径与专属 PNG 图标） */
 export function setToolManifest(tool: { id: string, name: string, desc: string }, color = '#4f6ef7') {
   if (typeof document === 'undefined')
     return
   const base = import.meta.env.BASE_URL
   const href = `${base}t/${tool.id}/manifest.webmanifest`
-  const iconUrl = `${base}t/${tool.id}/icon.svg`
+  const pngIconUrl = `${base}t/${tool.id}/icon-192.png`
   let link = document.querySelector('link[rel="manifest"]') as HTMLLinkElement | null
   if (!link) {
     link = document.createElement('link')
@@ -131,11 +121,17 @@ export function setToolManifest(tool: { id: string, name: string, desc: string }
   }
   appleTitle.content = tool.name
 
+  let appleIcon = document.querySelector('link[rel="apple-touch-icon"]') as HTMLLinkElement | null
+  if (!appleIcon) {
+    appleIcon = document.createElement('link')
+    appleIcon.rel = 'apple-touch-icon'
+    document.head.appendChild(appleIcon)
+  }
+  appleIcon.href = pngIconUrl
+
   const themeMeta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null
   if (themeMeta)
     themeMeta.content = color
-
-  updateAppleTouchIconFromSvg(iconUrl)
 }
 
 /** 恢复站点默认的 PWA manifest */
